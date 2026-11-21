@@ -72,13 +72,25 @@ impl Source {
 /// Snapshot both databases if opening either would migrate it.
 ///
 /// Returns the snapshot that preserves the current state, or [`None`] when
-/// nothing needs migrating. If a snapshot of exactly these schema versions is
-/// already published, it is kept and returned instead of being replaced: after
-/// a failed migration, the retry must not swap the original for a copy of
-/// whatever the failed attempt left, and a restart loop must not fill the disk.
+/// nothing needs migrating.
 ///
-/// An error means no snapshot was published; the caller must not migrate.
+/// A published snapshot of exactly these schema versions is reused, not
+/// replaced, as long as it is intact and nothing has been recorded since it
+/// was taken. That covers a migration that fails and is retried, possibly in a
+/// systemd restart loop, without filling the disk. Once rows have been
+/// recorded since, for example after rolling back to a previous release, the
+/// old snapshot would lose them, so a new one is taken.
+///
+/// On error the caller must not migrate. A snapshot may still have been
+/// published if only flushing its directories failed; it is then checked and
+/// reused by the next attempt.
 pub fn before_migration(paths: &Paths) -> Result<Option<PathBuf>> {
+    before_migration_at(paths, &timestamp())
+}
+
+/// [`before_migration`] with the new snapshot's timestamp supplied, so tests
+/// can choose its name.
+fn before_migration_at(paths: &Paths, stamp: &str) -> Result<Option<PathBuf>> {
     let mut sources = Vec::new();
     for (database, path) in [
         (Database::Historical, paths.db_path()),
@@ -103,16 +115,32 @@ pub fn before_migration(paths: &Paths) -> Result<Option<PathBuf>> {
         .collect::<Vec<_>>()
         .join("-");
     let published = snapshot_dir(&paths.db_dir);
-    if let Some(existing) = find_published(&published, &label)? {
+    if let Some(existing) = newest_published(&published, &label)? {
+        // A damaged snapshot is not silently replaced: it should never happen,
+        // so stop and let a person look before anything is migrated.
+        verify_snapshot(&existing, &sources).with_context(|| {
+            format!(
+                "the existing pre-migration snapshot {} is damaged; move it out of {} \
+                 so a new one can be taken",
+                existing.display(),
+                published.display()
+            )
+        })?;
+        if unchanged_since(&existing, &sources)? {
+            tracing::info!(
+                snapshot = %existing.display(),
+                "keeping the existing pre-migration snapshot"
+            );
+            return Ok(Some(existing));
+        }
         tracing::info!(
             snapshot = %existing.display(),
-            "keeping the existing pre-migration snapshot"
+            "rows were recorded since the existing pre-migration snapshot; taking a new one"
         );
-        return Ok(Some(existing));
     }
 
     let staging = paths.db_dir.join(STAGING);
-    let snapshot = published.join(format!("{}-{label}", timestamp()));
+    let snapshot = published.join(format!("{stamp}-{label}"));
     if let Err(error) = stage(&sources, &staging).and_then(|()| publish(&staging, &snapshot)) {
         // Best effort: the next attempt clears it anyway.
         let _ = fs::remove_dir_all(&staging);
@@ -120,7 +148,7 @@ pub fn before_migration(paths: &Paths) -> Result<Option<PathBuf>> {
     }
 
     tracing::info!(snapshot = %snapshot.display(), "databases backed up before migrating");
-    if let Err(error) = prune(&published, KEEP) {
+    if let Err(error) = prune(&published, KEEP, &snapshot) {
         // The snapshot is published; failing to tidy older ones must not block
         // the migration it protects.
         tracing::warn!("could not prune old pre-migration snapshots: {error:#}");
@@ -195,31 +223,108 @@ fn verify(copy: &Path, version: u32) -> Result<()> {
     Ok(())
 }
 
+/// Check every copy a published snapshot should hold for these sources.
+fn verify_snapshot(snapshot: &Path, sources: &[Source]) -> Result<()> {
+    for source in sources {
+        if let Some(version) = source.version {
+            let copy = snapshot.join(source.file_name());
+            ensure!(copy.is_file(), "{} is missing", copy.display());
+            verify(&copy, version)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether nothing has been recorded in the live databases since `snapshot`.
+///
+/// Compares SQLite's autoincrement high-water marks (`sqlite_sequence`), which
+/// move with every recorded row and, unlike row counts, are not moved back by
+/// the flight recorder's retention. Restart loops after a failed migration
+/// record nothing, so they keep matching.
+fn unchanged_since(snapshot: &Path, sources: &[Source]) -> Result<bool> {
+    for source in sources.iter().filter(|source| source.version.is_some()) {
+        let live = high_water_marks(&source.path)?;
+        let copied = high_water_marks(&snapshot.join(source.file_name()))?;
+        if live != copied {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn high_water_marks(path: &Path) -> Result<Vec<(String, i64)>> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("opening {}", path.display()))?;
+    let tracked: i64 = conn.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'",
+        [],
+        |row| row.get(0),
+    )?;
+    if tracked == 0 {
+        return Ok(Vec::new());
+    }
+    let marks = conn
+        .prepare("SELECT name, seq FROM sqlite_sequence ORDER BY name")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(marks)
+}
+
 /// Make the staged snapshot visible under its final name in one step.
+///
+/// Flushes every directory whose entries changed, up to the database
+/// directory: the first snapshot also creates `backups/` and `pre-migration/`,
+/// and flushing a directory persists its contents, not its own entry in its
+/// parent. Without that, a power cut soon after the migration commits could
+/// lose the whole backup.
 fn publish(staging: &Path, snapshot: &Path) -> Result<()> {
     let published = snapshot.parent().context("snapshot has no parent")?;
+    let backups = published
+        .parent()
+        .context("snapshot directory has no parent")?;
+    let db_dir = backups
+        .parent()
+        .context("backups directory has no parent")?;
     fs::create_dir_all(published).with_context(|| format!("creating {}", published.display()))?;
     fs::rename(staging, snapshot).with_context(|| format!("publishing {}", snapshot.display()))?;
-    sync_dir(published)
+    for dir in [published, backups, db_dir] {
+        sync_dir(dir)?;
+    }
+    Ok(())
 }
 
-/// A published snapshot of exactly these schema versions, if there is one.
-fn find_published(published: &Path, label: &str) -> Result<Option<PathBuf>> {
+/// The newest published snapshot of exactly these schema versions, if any.
+fn newest_published(published: &Path, label: &str) -> Result<Option<PathBuf>> {
     let suffix = format!("-{label}");
-    Ok(snapshots(published)?.into_iter().find(|path| {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.ends_with(&suffix))
-    }))
+    Ok(snapshots(published)?
+        .into_iter()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(&suffix))
+        })
+        .max())
 }
 
-/// Remove all but the newest `keep` published snapshots.
-fn prune(published: &Path, keep: usize) -> Result<()> {
-    let mut all = snapshots(published)?;
-    // Names start with a UTC timestamp, so they sort chronologically.
-    all.sort();
-    let excess = all.len().saturating_sub(keep);
-    for old in &all[..excess] {
+/// Remove the oldest published snapshots so that `keep` remain, never removing
+/// `current`.
+///
+/// `current` is excluded explicitly rather than trusted to sort newest: names
+/// start with the wall-clock time, and after the clock is set back the snapshot
+/// just taken would sort oldest and be deleted before the migration it
+/// protects.
+fn prune(published: &Path, keep: usize, current: &Path) -> Result<()> {
+    let mut others: Vec<_> = snapshots(published)?
+        .into_iter()
+        .filter(|path| path != current)
+        .collect();
+    // Names start with a UTC timestamp, so they normally sort chronologically.
+    others.sort();
+    let excess = others.len().saturating_sub(keep.saturating_sub(1));
+    for old in &others[..excess] {
         fs::remove_dir_all(old).with_context(|| format!("removing {}", old.display()))?;
         tracing::info!(snapshot = %old.display(), "removed old pre-migration snapshot");
     }

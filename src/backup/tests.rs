@@ -142,20 +142,92 @@ fn a_missing_database_is_skipped_and_named_as_absent() {
 }
 
 #[test]
-fn a_retry_keeps_the_original_snapshot() {
+fn a_retry_with_nothing_recorded_keeps_the_original_snapshot() {
     let tmp = TempDir::new().unwrap();
-    let (historical, _debug) = outdated_pair(tmp.path());
+    let _open = outdated_pair(tmp.path());
 
-    let first = before_migration(&paths(tmp.path())).unwrap().unwrap();
-    // Rows recorded after the first attempt must not replace the original.
-    historical
-        .execute("INSERT INTO samples (ts) VALUES ('later')", [])
+    let first = before_migration_at(&paths(tmp.path()), "20261121T100000Z")
+        .unwrap()
         .unwrap();
-    let second = before_migration(&paths(tmp.path())).unwrap().unwrap();
+    // A restart loop after a failed migration records nothing in between.
+    let second = before_migration_at(&paths(tmp.path()), "20261121T100005Z")
+        .unwrap()
+        .unwrap();
 
     assert_eq!(first, second);
     assert_eq!(snapshots(&snapshot_dir(tmp.path())).unwrap().len(), 1);
+}
+
+#[test]
+fn rows_recorded_since_the_snapshot_get_a_new_one() {
+    let tmp = TempDir::new().unwrap();
+    let (historical, _debug) = outdated_pair(tmp.path());
+
+    let first = before_migration_at(&paths(tmp.path()), "20261121T100000Z")
+        .unwrap()
+        .unwrap();
+    // As after restoring this snapshot and running the previous release for a
+    // while: same schema versions, newer rows.
+    historical
+        .execute("INSERT INTO samples (ts) VALUES ('later')", [])
+        .unwrap();
+    let second = before_migration_at(&paths(tmp.path()), "20261201T100000Z")
+        .unwrap()
+        .unwrap();
+
+    assert_ne!(first, second);
+    assert_eq!(
+        markers(&second.join("battery.db")),
+        ["history-row", "later"]
+    );
+    // The earlier snapshot is left for retention, not discarded.
     assert_eq!(markers(&first.join("battery.db")), ["history-row"]);
+}
+
+#[test]
+fn rows_pruned_but_not_added_still_match_the_snapshot() {
+    let tmp = TempDir::new().unwrap();
+    let (historical, _debug) = outdated_pair(tmp.path());
+
+    let first = before_migration_at(&paths(tmp.path()), "20261121T100000Z")
+        .unwrap()
+        .unwrap();
+    // Retention deletes rows without moving the autoincrement high-water mark.
+    historical.execute("DELETE FROM samples", []).unwrap();
+    let second = before_migration_at(&paths(tmp.path()), "20261121T100005Z")
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(first, second);
+}
+
+#[test]
+fn a_damaged_existing_snapshot_stops_the_migration() {
+    let tmp = TempDir::new().unwrap();
+    let _open = outdated_pair(tmp.path());
+    let first = before_migration_at(&paths(tmp.path()), "20261121T100000Z")
+        .unwrap()
+        .unwrap();
+    fs::write(first.join("battery.db"), "damaged").unwrap();
+
+    let error = before_migration_at(&paths(tmp.path()), "20261121T100005Z").unwrap_err();
+
+    assert!(format!("{error:#}").contains("is damaged"), "{error:#}");
+    assert_eq!(snapshots(&snapshot_dir(tmp.path())).unwrap(), [first]);
+}
+
+#[test]
+fn a_missing_copy_in_an_existing_snapshot_stops_the_migration() {
+    let tmp = TempDir::new().unwrap();
+    let _open = outdated_pair(tmp.path());
+    let first = before_migration_at(&paths(tmp.path()), "20261121T100000Z")
+        .unwrap()
+        .unwrap();
+    fs::remove_file(first.join("debug.db")).unwrap();
+
+    let error = before_migration_at(&paths(tmp.path()), "20261121T100005Z").unwrap_err();
+
+    assert!(format!("{error:#}").contains("is missing"), "{error:#}");
 }
 
 #[test]
@@ -184,6 +256,36 @@ fn a_failed_publication_leaves_no_snapshot_and_no_staging() {
     assert!(before_migration(&paths(tmp.path())).is_err());
     assert!(!tmp.path().join(STAGING).exists());
     assert!(snapshot_dir(tmp.path()).is_file());
+}
+
+#[test]
+fn the_snapshot_just_taken_survives_a_clock_set_back() {
+    let tmp = TempDir::new().unwrap();
+    let _open = outdated_pair(tmp.path());
+    let published = snapshot_dir(tmp.path());
+    // Taken while the clock ran ahead, so they sort after the new snapshot.
+    for later in [
+        "20991101T000000Z-battery-v1-debug-v1",
+        "20991201T000000Z-battery-v2-debug-v2",
+        "20991215T000000Z-battery-v3-debug-v3",
+    ] {
+        fs::create_dir_all(published.join(later)).unwrap();
+    }
+
+    let snapshot = before_migration_at(&paths(tmp.path()), "20261121T100000Z")
+        .unwrap()
+        .unwrap();
+
+    assert!(snapshot.join("battery.db").is_file());
+    let mut kept = snapshots(&published).unwrap();
+    kept.sort();
+    assert_eq!(kept.len(), KEEP);
+    assert!(kept.contains(&snapshot));
+    assert!(
+        !published
+            .join("20991101T000000Z-battery-v1-debug-v1")
+            .exists()
+    );
 }
 
 #[test]
