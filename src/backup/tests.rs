@@ -245,17 +245,43 @@ fn stale_staging_from_an_interrupted_attempt_is_replaced() {
 }
 
 #[test]
-fn a_failed_publication_leaves_no_snapshot_and_no_staging() {
+fn an_unreadable_snapshot_directory_stops_the_backup() {
     let tmp = TempDir::new().unwrap();
     let _open = outdated_pair(tmp.path());
-    // A file where the snapshot directory belongs makes publishing fail after
-    // both copies were staged.
+    // A file where the snapshot directory belongs fails listing existing
+    // snapshots, before anything is staged.
     fs::create_dir_all(tmp.path().join("backups")).unwrap();
     fs::write(snapshot_dir(tmp.path()), "in the way").unwrap();
 
-    assert!(before_migration(&paths(tmp.path())).is_err());
+    let error = before_migration(&paths(tmp.path())).unwrap_err();
+
+    assert!(format!("{error:#}").contains("listing"), "{error:#}");
     assert!(!tmp.path().join(STAGING).exists());
     assert!(snapshot_dir(tmp.path()).is_file());
+}
+
+#[test]
+fn a_failed_publication_leaves_no_snapshot_and_no_staging() {
+    let tmp = TempDir::new().unwrap();
+    let _open = outdated_pair(tmp.path());
+    let stamp = "20261121T100000Z";
+    let label = format!(
+        "battery-v{}-debug-v{}",
+        Database::Historical.latest_version() - 1,
+        Database::Debug.latest_version()
+    );
+    // A file at the snapshot's final name: listing skips it as not a
+    // snapshot, staging succeeds, and only the rename into place fails.
+    fs::create_dir_all(snapshot_dir(tmp.path())).unwrap();
+    let blocker = snapshot_dir(tmp.path()).join(format!("{stamp}-{label}"));
+    fs::write(&blocker, "in the way").unwrap();
+
+    let error = before_migration_at(&paths(tmp.path()), stamp).unwrap_err();
+
+    assert!(format!("{error:#}").contains("publishing"), "{error:#}");
+    assert!(!tmp.path().join(STAGING).exists());
+    assert!(blocker.is_file());
+    assert!(snapshots(&snapshot_dir(tmp.path())).unwrap().is_empty());
 }
 
 #[test]
