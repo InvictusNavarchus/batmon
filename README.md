@@ -392,23 +392,34 @@ pair.
   migrating and logs the reason; the service retries every few seconds.
   Recording pauses until the cause is fixed.
 - **Migration fails and is retried:** the existing copy of the same versions is
-  kept rather than replaced.
-- **Retention:** the newest three snapshots are kept. Only timestamped
-  directories inside `pre-migration/` are pruned, so manual backups elsewhere,
-  including directly in `backups/`, are never touched.
+  checked and kept rather than replaced, as long as nothing has been recorded
+  since. If rows were recorded in between, for example after rolling back to
+  a previous release, a new copy is taken. If the existing copy is damaged,
+  batmon stops and asks you to move it aside.
+- **Retention:** the newest three snapshots are kept, always including the one
+  just taken. Only timestamped directories inside `pre-migration/` are pruned,
+  so manual backups elsewhere, including directly in `backups/`, are never
+  touched.
 
 These copies sit on the same disk as the databases. They protect against a
 faulty migration, not against losing the drive.
 
 To restore a snapshot, stop the service first. Restarting the same batmon
 version would simply migrate the restored copy again, so either install the
-previous release first or restore only once a fixed release is available:
+previous release first or restore only once a fixed release is available.
+
+Run this in bash, replacing the snapshot name. Each step runs only if the
+previous one succeeded, so a failure leaves the service stopped rather than
+starting it on a half-restored pair. `mkdir` fails if `rollback/` already
+exists, so an earlier rollback is never overwritten; move it aside first.
 
 ```bash
-systemctl --user stop batmon.service
-cd ~/.local/share/batmon
-mkdir -p rollback && mv battery.db* debug.db* rollback/   # keep the current pair, WAL files included
-cp backups/pre-migration/<snapshot>/battery.db backups/pre-migration/<snapshot>/debug.db .
+SNAPSHOT=20261121T190400Z-battery-v11-debug-v9   # replace with the snapshot to restore
+systemctl --user stop batmon.service &&
+cd ~/.local/share/batmon &&
+mkdir rollback &&
+mv battery.db* debug.db* rollback/ &&   # keep the current pair, WAL files included
+cp "backups/pre-migration/$SNAPSHOT/battery.db" "backups/pre-migration/$SNAPSHOT/debug.db" . &&
 systemctl --user start batmon.service
 ```
 

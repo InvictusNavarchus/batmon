@@ -37,11 +37,12 @@ release notes; v0.3.0 and earlier had none.
 - `batmon --version` includes the build's Git commit and marks builds with
   changes to tracked files as dirty, distinguishing local development builds
   that share a package version. Builds without Git metadata report `unknown`.
-- Before any schema migration, both databases are copied together to
-  `~/.local/share/batmon/backups/pre-migration/`; the newest three copies are
-  kept, and manual backups elsewhere are never touched. If the copy fails, for
-  example because the disk is full, batmon stops without migrating and records
-  nothing until the cause is fixed. The README describes how to restore a copy.
+- **Behaviour change:** before any schema migration, both databases are copied
+  together to `~/.local/share/batmon/backups/pre-migration/`; the newest three
+  copies are kept, and manual backups elsewhere are never touched. If the copy
+  fails, for example because the disk is full, batmon does not migrate and
+  does not record; the service retries every few seconds until the cause is
+  fixed. The README describes how to restore a copy.
 
 ### Fixed
 
