@@ -584,3 +584,21 @@ fn a_failed_backup_leaves_the_databases_unmigrated() {
     assert_eq!(query::<i64>(&historical, "SELECT count(*) FROM samples"), 1);
     assert!(!database_dir(home.path()).join("debug.db").exists());
 }
+
+#[test]
+fn oneshot_does_not_create_databases_while_another_process_holds_the_lock() {
+    let (home, battery) = environment();
+    std::fs::create_dir_all(database_dir(home.path())).unwrap();
+
+    let _lock = hold_daemon_lock(home.path());
+    let output = batmon(home.path(), battery.path())
+        .arg("--oneshot")
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("does not exist yet"), "{stderr}");
+    assert!(!database_dir(home.path()).join("battery.db").exists());
+    assert!(!database_dir(home.path()).join("debug.db").exists());
+}

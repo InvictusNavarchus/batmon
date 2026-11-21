@@ -27,9 +27,10 @@ release notes; v0.3.0 and earlier had none.
   installations; manager-query and genuine stop failures still abort cleanup.
 - **Behaviour change:** `batmon --oneshot` refuses to run while the service is
   active if the databases need a schema migration, and asks you to restart the
-  service first. Before this, it could migrate the databases under a running
-  daemon still writing the old schema. With nothing to migrate, it records
-  beside the service as before.
+  service first; it also waits for a starting service to create missing
+  databases. Before this, it could migrate the databases under a running
+  daemon still writing the old schema, or create them alongside it. With
+  nothing to migrate, it records beside the service as before.
 
 ### Added
 

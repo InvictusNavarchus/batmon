@@ -12,7 +12,7 @@ use batmon::alerts::{AlertEngine, Notifier};
 use batmon::backup;
 use batmon::config::{Schedule, Thresholds};
 use batmon::daemon::Daemon;
-use batmon::db::{Database, Store, needs_migration};
+use batmon::db::{Database, Store, recorded_version};
 use batmon::dbus::{DesktopNotifier, UPower};
 use batmon::lock::{LockHandle, LockOutcome};
 use batmon::paths::Paths;
@@ -180,20 +180,31 @@ fn watch_for_termination() -> Result<Arc<AtomicBool>> {
 /// running daemon that still writes the old schema, so only the lock holder may
 /// migrate. Holding the lock while opening also stops a daemon from starting and
 /// migrating concurrently; one that tries exits and is restarted by systemd.
+///
+/// Creating a missing database runs the whole ladder too, so it also needs the
+/// lock. A daemon creating the databases on its first start holds the lock
+/// while they do not exist yet.
 fn oneshot_lock(paths: &Paths) -> Result<Option<LockHandle>> {
     let pid = match LockOutcome::acquire(&paths.lock_path())? {
         LockOutcome::Acquired(handle) => return Ok(Some(handle)),
         LockOutcome::AlreadyRunning { pid } => pid,
     };
+    let pid_info = pid.map(|p| format!(" (PID {p})")).unwrap_or_default();
 
     for (path, database) in [
         (paths.db_path(), Database::Historical),
         (paths.debug_db_path(), Database::Debug),
     ] {
-        let pending = needs_migration(&path, database)
+        let version = recorded_version(&path)
             .with_context(|| format!("reading the schema version of {}", path.display()))?;
-        if pending {
-            let pid_info = pid.map(|p| format!(" (PID {p})")).unwrap_or_default();
+        let Some(version) = version else {
+            anyhow::bail!(
+                "{} does not exist yet, but batmon is already running{pid_info} and will \
+                 create it; retry in a moment",
+                path.display()
+            );
+        };
+        if version < database.latest_version() {
             anyhow::bail!(
                 "{} needs a schema migration, but batmon is already running{pid_info}; \
                  restart it so it migrates the databases (systemctl --user restart batmon), \
