@@ -11,38 +11,39 @@ release notes; v0.3.0 and earlier had none.
 
 ## [Unreleased]
 
-### Changed
-
-- Updates no longer re-enable and start the service on every run: they preserve
-  enablement, masks, drop-ins, and inactive state, and restart only an active
-  collector. A fresh install still enables and starts recording; pass
-  `--no-enable` to skip that, or `--enable` to re-enable a disabled service.
-  Verification no longer writes a sample to live databases. Boot/logout recording
-  uses explicitly configured user lingering; installers and uninstallers never
-  change this account-wide setting.
-- Legacy timer installations require an explicit cutover before installing the
-  daemon, including timers in other user-unit search directories. Removal
-  reports service-stop failures before deleting installed files.
-  Confirmed absent, inactive units do not block removal of legacy or partial
-  installations; manager-query and genuine stop failures still abort cleanup.
-- **Behaviour change:** `batmon --oneshot` refuses to run while the service is
-  active if the databases need a schema migration, and asks you to restart the
-  service first; it also waits for a starting service to create missing
-  databases. Before this, it could migrate the databases under a running
-  daemon still writing the old schema, or create them alongside it. With
-  nothing to migrate, it records beside the service as before.
-
 ### Added
 
 - `batmon --version` includes the build's Git commit and marks builds with
   changes to tracked files as dirty, distinguishing local development builds
   that share a package version. Builds without Git metadata report `unknown`.
-- **Behaviour change:** before any schema migration, both databases are copied
-  together to `~/.local/share/batmon/backups/pre-migration/`; the newest three
-  copies are kept, and manual backups elsewhere are never touched. If the copy
-  fails, for example because the disk is full, batmon does not migrate and
-  does not record; the service retries every few seconds until the cause is
-  fixed. The README describes how to restore a copy.
+- **Behaviour change:** when an existing database needs a schema migration,
+  batmon copies every database it finds into one snapshot under
+  `~/.local/share/batmon/backups/pre-migration/`. It keeps the new snapshot and
+  up to two older ones. Manual backups outside that directory are untouched.
+  Up-to-date `v0.9.0` databases skip the backup because they already use the
+  current schemas. If the backup fails, for example because the disk is full,
+  batmon exits before migrating or recording. The service retries every few
+  seconds. The README describes how to restore a snapshot.
+
+### Changed
+
+- **Behaviour change:** updates preserve service enablement, masks, and
+  drop-ins, and restart only an active, unmasked collector after atomically
+  replacing the executable. A fresh install enables and starts recording by
+  default. Pass `--no-enable` to skip activation on a fresh install or `--enable`
+  to enable and start the service explicitly. The installer checks the binary
+  with `--version` and aborts before replacement if the systemd load-state query
+  fails. To record before login and after logout, configure user lingering
+  separately.
+- Legacy timer installations require an explicit cutover before installing the
+  daemon, including timers in other user-unit search directories. Removal
+  reports service-stop failures before deleting installed files.
+  Confirmed absent, inactive units do not block removal of legacy or partial
+  installations; manager-query and genuine stop failures still abort cleanup.
+- **Behaviour change:** when the daemon holds the lock, `batmon --oneshot`
+  records only if both databases exist and are up to date. If a database is
+  missing, it exits and asks you to retry in a moment. If a database needs a
+  migration, it exits and asks you to restart the service before retrying.
 
 ### Fixed
 
