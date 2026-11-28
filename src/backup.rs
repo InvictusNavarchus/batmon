@@ -127,6 +127,8 @@ fn before_migration_at(paths: &Paths, stamp: &str) -> Result<Option<PathBuf>> {
             )
         })?;
         if unchanged_since(&existing, &sources)? {
+            // Publication may have renamed the snapshot before flushing failed.
+            sync_snapshot_dirs(&published)?;
             tracing::info!(
                 snapshot = %existing.display(),
                 "keeping the existing pre-migration snapshot"
@@ -274,22 +276,25 @@ fn high_water_marks(path: &Path) -> Result<Vec<(String, i64)>> {
 }
 
 /// Make the staged snapshot visible under its final name in one step.
-///
-/// Flushes every directory whose entries changed, up to the database
+fn publish(staging: &Path, snapshot: &Path) -> Result<()> {
+    let published = snapshot.parent().context("snapshot has no parent")?;
+    fs::create_dir_all(published).with_context(|| format!("creating {}", published.display()))?;
+    fs::rename(staging, snapshot).with_context(|| format!("publishing {}", snapshot.display()))?;
+    sync_snapshot_dirs(published)
+}
+
+/// Flush every directory whose entries changed, up to the database
 /// directory: the first snapshot also creates `backups/` and `pre-migration/`,
 /// and flushing a directory persists its contents, not its own entry in its
 /// parent. Without that, a power cut soon after the migration commits could
 /// lose the whole backup.
-fn publish(staging: &Path, snapshot: &Path) -> Result<()> {
-    let published = snapshot.parent().context("snapshot has no parent")?;
+fn sync_snapshot_dirs(published: &Path) -> Result<()> {
     let backups = published
         .parent()
         .context("snapshot directory has no parent")?;
     let db_dir = backups
         .parent()
         .context("backups directory has no parent")?;
-    fs::create_dir_all(published).with_context(|| format!("creating {}", published.display()))?;
-    fs::rename(staging, snapshot).with_context(|| format!("publishing {}", snapshot.display()))?;
     for dir in [published, backups, db_dir] {
         sync_dir(dir)?;
     }

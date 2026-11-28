@@ -408,20 +408,42 @@ To restore a snapshot, stop the service first. Restarting the same batmon
 version would simply migrate the restored copy again, so either install the
 previous release first or restore only once a fixed release is available.
 
-Run this in bash, replacing the snapshot name. Each step runs only if the
-previous one succeeded, so a failure leaves the service stopped rather than
-starting it on a half-restored pair. `mkdir` fails if `rollback/` already
-exists, so an earlier rollback is never overwritten; move it aside first.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d134dca8dec85e44ea477559506c03c118ec115e0940ddad384f3243ff165233 -->
+
+Run this in bash, replacing the snapshot name. In the snapshot database-copy
+step, a `battery-none` or `debug-none` label leaves that database absent until
+the release you start creates it. A failed copy of an expected database leaves
+the service stopped. `mkdir` fails if `rollback/` already exists, so an earlier
+rollback is never overwritten; move it aside first.
 
 ```bash
 SNAPSHOT=20261121T190400Z-battery-v11-debug-v9   # replace with the snapshot to restore
 systemctl --user stop batmon.service &&
 cd ~/.local/share/batmon &&
 mkdir rollback &&
-mv battery.db* debug.db* rollback/ &&   # keep the current pair, WAL files included
-cp "backups/pre-migration/$SNAPSHOT/battery.db" "backups/pre-migration/$SNAPSHOT/debug.db" . &&
+(
+    shopt -s nullglob
+    files=(battery.db* debug.db*)   # keep the current databases, WAL files included
+    (( ${#files[@]} == 0 )) || mv -- "${files[@]}" rollback/
+) &&
+(
+    # Copy the databases from the selected snapshot.
+    snapshot_dir="backups/pre-migration/$SNAPSHOT"
+    case "$SNAPSHOT" in
+        *-battery-none-debug-*) ;;
+        *) cp -- "$snapshot_dir/battery.db" . || exit 1 ;;
+    esac
+    case "$SNAPSHOT" in
+        *-debug-none) ;;
+        *) cp -- "$snapshot_dir/debug.db" . || exit 1 ;;
+    esac
+) &&
 systemctl --user start batmon.service
 ```
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 To inspect a snapshot without migrating it, read it with
 `batmon-plot --database` or `sqlite3`; running `batmon` against it would
