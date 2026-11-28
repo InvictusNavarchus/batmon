@@ -94,7 +94,7 @@ impl AnomalyState {
                     format_decimals(temp, 0)
                 ),
                 urgency: Urgency::Normal,
-                icon: "dialog-error",
+                icon: "dialog-warning",
             }),
         )
     }

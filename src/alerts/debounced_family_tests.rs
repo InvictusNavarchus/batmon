@@ -116,6 +116,7 @@ fn a_thermal_anomaly_fires_when_the_machine_is_hot_but_idle() {
     assert_eq!(alerts.len(), 1);
     assert_eq!(alerts[0].title, "Warning: Thermal Anomaly");
     assert_eq!(alerts[0].urgency, Urgency::Normal);
+    assert_eq!(alerts[0].icon, "dialog-warning");
 }
 
 #[test]
