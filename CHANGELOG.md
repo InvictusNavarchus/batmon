@@ -13,13 +13,14 @@ release notes; v0.3.0 and earlier had none.
 
 ### Changed
 
-- Thermal anomaly alerts use the desktop's normal pop-up timeout and are logged
-  to the journal as warnings.
+- **Behaviour change:** thermal anomaly alerts now appear as "Warning: Thermal
+  Anomaly", use the desktop's normal pop-up timeout, and are logged to the
+  journal as warnings.
 
 ### Fixed
 
-- The daemon dismisses critical low-battery and battery-overheating pop-ups
-  when their conditions clear.
+- Critical low-battery and battery-overheating pop-ups could stay on screen
+  after their conditions cleared.
 
 ## [0.10.0] - 2026-11-28
 
