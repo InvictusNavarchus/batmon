@@ -13,8 +13,28 @@ release notes; v0.3.0 and earlier had none.
 
 ## [0.10.0] - 2026-11-28
 
+**Upgrading from v0.8.4.** Re-run the installer to upgrade. When recording
+starts, batmon backs up and migrates your existing databases automatically.
+
 ### Added
 
+- Optional `batmon-plot` helper, bundled with releases and installed beside the
+  daemon. Uses uv-managed Seaborn and Matplotlib to create PNG reports of
+  temperature, power, and utilization over hours or days from read-only SQLite
+  queries. Preserves missing readings and recording gaps. Python and plotting
+  packages are needed only when using the helper. Labels use system-local time
+  by default, respecting `TZ` and daylight-saving transitions. Use
+  `--timezone UTC` or a named zone such as `Asia/Jakarta` to override the display.
+  Queries and stored timestamps use UTC.
+- Battery identity and persistent observed cycle totals per identifiable pack.
+  Replacements start their own totals. Returning packs resume their totals and
+  skip energy differences across the replacement. These totals reflect cycles
+  observed since monitoring began. Per-pack attribution requires readable
+  manufacturer and model data and a usable serial number. Legacy unidentified
+  cycle history stays separate.
+- Raw battery fault status (`battery_health`), separate from capacity wear.
+- External power connection (`ac_online`) is recorded independently of the
+  battery charging state, where the kernel exposes adapter status.
 - `batmon --version` includes the build's Git commit and marks builds with
   changes to tracked files as dirty, distinguishing local development builds
   that share a package version. Builds without Git metadata report `unknown`.
@@ -22,10 +42,9 @@ release notes; v0.3.0 and earlier had none.
   batmon copies every database it finds into one snapshot under
   `~/.local/share/batmon/backups/pre-migration/`. It keeps the new snapshot and
   up to two older ones. Manual backups outside that directory are untouched.
-  Up-to-date `v0.9.0` databases skip the backup because they already use the
-  current schemas. If the backup fails, for example because the disk is full,
-  batmon exits before migrating or recording. The service retries every few
-  seconds. The README describes how to restore a snapshot.
+  If the backup fails, for example because the disk is full, batmon exits
+  before migrating or recording. The service retries every few seconds. The
+  README describes how to restore a snapshot.
 
 ### Changed
 
@@ -37,6 +56,9 @@ release notes; v0.3.0 and earlier had none.
   with `--version` and aborts before replacement if the systemd load-state query
   fails. To record before login and after logout, configure user lingering
   separately.
+- Re-running the installer updates to the latest stable release, including when
+  run from a source checkout. Local compilation now requires `--build` and uses
+  the committed dependency lockfile.
 - Legacy timer installations require an explicit cutover before installing the
   daemon, including timers in other user-unit search directories. Removal
   reports service-stop failures before deleting installed files.
@@ -51,42 +73,6 @@ release notes; v0.3.0 and earlier had none.
 
 - A migration step that failed partway could leave a partly changed schema
   behind. Each step now applies completely or not at all.
-
-## [0.9.0] - 2026-11-14
-
-### Added
-
-- Optional `batmon-plot` helper, bundled with releases and installed beside the
-  daemon. Uses uv-managed Seaborn and Matplotlib to create PNG reports of
-  temperature, power, and utilization over hours or days from read-only SQLite
-  queries. Preserves missing readings and recording gaps; Python and plotting
-  packages are needed only when using the helper.
-
-- Battery identity and persistent observed cycle totals per identifiable pack.
-  Replacements start their own totals; returning packs resume their totals
-  without counting energy differences across the replacement. These totals
-  reflect observed cycles since monitoring began, not lifetime BMS cycles.
-  Per-pack attribution requires readable manufacturer/model data and a usable
-  serial number. Packs without complete identity are not attributed. Legacy
-  unidentified cycle history stays separate.
-
-- Raw battery fault status (`battery_health`), separate from capacity wear.
-
-- External power connection (`ac_online`) is recorded independently of the
-  battery charging state, where the kernel exposes adapter status.
-
-### Changed
-
-- `batmon-plot` now displays system-local time by default, respecting `TZ` and
-  daylight-saving transitions. `--timezone UTC` or a named zone such as
-  `Asia/Jakarta` overrides the display; queries and stored timestamps stay UTC.
-
-- Re-running the installer updates to the latest stable release, including when
-  run from a source checkout. Local compilation now requires `--build` and uses
-  the committed dependency lockfile.
-
-### Fixed
-
 - One-shot recording no longer counts unobserved discharge across a battery
   reading gap recorded by the daemon. Historical totals use the flight
   recorder's cycle result, preserving gaps and identity uncertainty across
@@ -107,9 +93,9 @@ release notes; v0.3.0 and earlier had none.
 - Custom binary directories are now used consistently by the service, subsequent
   updates, and the installed `batmon-uninstall` command. Uninstalling no longer
   requires keeping a source checkout, and preserves the databases.
-- Release downloads now require a valid SHA-256 checksum before replacing the
-  installed binary or stopping the service. The archive and checksum are fetched
-  from the same resolved release tag, even if a new release appears mid-download.
+- Release downloads require a valid SHA-256 checksum before replacing the
+  installed binary. The installer fetches the archive and checksum from the
+  same resolved release tag, even if a new release appears mid-download.
 
 ## [0.8.4] - 2026-11-01
 
@@ -344,8 +330,7 @@ install steps from your setup.
   threshold is crossed.
 
 [Unreleased]: https://github.com/InvictusNavarchus/batmon/compare/v0.10.0...HEAD
-[0.10.0]: https://github.com/InvictusNavarchus/batmon/compare/v0.9.0...v0.10.0
-[0.9.0]: https://github.com/InvictusNavarchus/batmon/compare/v0.8.4...v0.9.0
+[0.10.0]: https://github.com/InvictusNavarchus/batmon/compare/v0.8.4...v0.10.0
 [0.8.4]: https://github.com/InvictusNavarchus/batmon/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/InvictusNavarchus/batmon/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/InvictusNavarchus/batmon/compare/v0.8.1...v0.8.2
