@@ -207,7 +207,7 @@ impl Notifier for DesktopNotifier {
         let result = Proxy::new(server.connection(), id.owner, PATH, INTERFACE)
             .and_then(|owner| owner.call_noreply("CloseNotification", &(id.id,)));
         if let Err(error) = result {
-            tracing::debug!(%error, ?family, "could not dismiss notification");
+            tracing::warn!(%error, ?family, "could not send notification dismissal");
         }
     }
 }
