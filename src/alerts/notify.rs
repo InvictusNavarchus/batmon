@@ -77,7 +77,10 @@ pub trait Notifier {
     fn deliver(&mut self, notification: &Notification);
 
     /// Dismiss a critical alert that no longer describes the current state.
-    fn dismiss(&mut self, _family: AlertFamily) {}
+    ///
+    /// Like delivery, this is best effort. Implementations that never display
+    /// an alert can leave this empty.
+    fn dismiss(&mut self, family: AlertFamily);
 }
 
 /// A notifier that keeps everything it is given.
@@ -136,6 +139,8 @@ pub struct NullNotifier;
 
 impl Notifier for NullNotifier {
     fn deliver(&mut self, _notification: &Notification) {}
+
+    fn dismiss(&mut self, _family: AlertFamily) {}
 }
 
 #[cfg(test)]
