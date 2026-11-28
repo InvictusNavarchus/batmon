@@ -106,7 +106,7 @@ impl<S: TelemetrySource, N: Notifier> Daemon<S, N> {
 
         // Confirmed absence clears battery alerts but preserves system recording.
         if !sample.is_present {
-            self.engine.reset();
+            self.reset_alerts();
             self.battery_was_absent = true;
         }
 
@@ -143,7 +143,7 @@ impl<S: TelemetrySource, N: Notifier> Daemon<S, N> {
                 .as_ref()
                 .is_some_and(|last| last != id)
             {
-                self.engine.reset();
+                self.reset_alerts();
             }
             self.last_known_battery_id = Some(id.clone());
         }
@@ -201,9 +201,7 @@ impl<S: TelemetrySource, N: Notifier> Daemon<S, N> {
 
         // 2. Alerts.
         if sample.is_present {
-            for notification in self.engine.evaluate(&sample, &self.thresholds) {
-                self.notifier.deliver(&notification);
-            }
+            self.evaluate_alerts(&sample);
         }
 
         // Advance the flight baseline even when the independent historical
@@ -218,6 +216,27 @@ impl<S: TelemetrySource, N: Notifier> Daemon<S, N> {
         };
         self.previous = Some(sample);
         history_result
+    }
+
+    fn evaluate_alerts(&mut self, sample: &Sample) {
+        let previous = self.engine.active_critical_alerts();
+        let notifications = self.engine.evaluate(sample, &self.thresholds);
+        let current = self.engine.active_critical_alerts();
+        for family in previous.into_iter().flatten() {
+            if !current.contains(&Some(family)) {
+                self.notifier.dismiss(family);
+            }
+        }
+        for notification in notifications {
+            self.notifier.deliver(&notification);
+        }
+    }
+
+    fn reset_alerts(&mut self) {
+        for family in self.engine.active_critical_alerts().into_iter().flatten() {
+            self.notifier.dismiss(family);
+        }
+        self.engine.reset();
     }
 
     /// History is a supplementary recovery source. Its errors are visible but

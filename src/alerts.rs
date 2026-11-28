@@ -90,6 +90,13 @@ impl AlertEngine {
         notifications
     }
 
+    pub(crate) fn active_critical_alerts(&self) -> [Option<AlertFamily>; 2] {
+        [
+            (self.charge == ChargeState::CriticalFired).then_some(AlertFamily::Charge),
+            (self.battery_temp == ThermalState::CriticalFired).then_some(AlertFamily::BatteryTemp),
+        ]
+    }
+
     /// Drop every latch.
     ///
     /// Used when the battery disappears — an external pack unplugged, a docking

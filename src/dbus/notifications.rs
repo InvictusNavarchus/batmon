@@ -13,7 +13,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use zbus::blocking::{Connection, Proxy};
+use zbus::blocking::{Connection, Proxy, fdo::DBusProxy};
+use zbus::names::UniqueName;
 use zbus::zvariant::Value;
 
 use crate::alerts::{AlertFamily, Notification, Notifier, Urgency};
@@ -43,14 +44,20 @@ const NO_REPLACEMENT: u32 = 0;
 /// that genuinely has no bus does not attempt a connection per notification.
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(30);
 
+/// A notification ID is only meaningful to the connection that assigned it.
+#[derive(Debug)]
+struct NotificationId {
+    id: u32,
+    owner: UniqueName<'static>,
+}
+
 /// The most recent bubble identifier per alert family.
 #[derive(Debug, Default)]
-struct ReplacementIds(HashMap<AlertFamily, u32>);
+struct ReplacementIds(HashMap<AlertFamily, NotificationId>);
 
 impl ReplacementIds {
-    /// The bubble to replace for this family, or [`NO_REPLACEMENT`].
-    fn previous(&self, family: AlertFamily) -> u32 {
-        self.0.get(&family).copied().unwrap_or(NO_REPLACEMENT)
+    fn previous(&self, family: AlertFamily) -> Option<&NotificationId> {
+        self.0.get(&family)
     }
 
     /// Remember the identifier the server returned.
@@ -58,12 +65,16 @@ impl ReplacementIds {
     /// A returned zero means the server declined to give us a handle, so there
     /// is nothing to replace next time and the entry is dropped rather than
     /// stored — passing zero back is what asks for a fresh bubble anyway.
-    fn record(&mut self, family: AlertFamily, id: u32) {
-        if id == NO_REPLACEMENT {
+    fn record(&mut self, family: AlertFamily, id: NotificationId) {
+        if id.id == NO_REPLACEMENT {
             self.0.remove(&family);
         } else {
             self.0.insert(family, id);
         }
+    }
+
+    fn take(&mut self, family: AlertFamily) -> Option<NotificationId> {
+        self.0.remove(&family)
     }
 }
 
@@ -105,9 +116,25 @@ impl DesktopNotifier {
         }
     }
 
-    /// Send one notification, returning the identifier the server assigned.
-    fn send(&self, notification: &Notification, replaces: u32) -> Option<u32> {
+    /// Send one notification, returning its ID and the connection that owns it.
+    fn send(&self, notification: &Notification) -> Option<NotificationId> {
         let server = self.server.as_ref()?;
+        let connection = server.connection();
+        let previous = self
+            .replacements
+            .previous(notification.family)
+            .filter(|id| {
+                DBusProxy::new(connection)
+                    .ok()
+                    .and_then(|bus| bus.get_name_owner(server.destination().clone()).ok())
+                    .is_some_and(|owner| *owner == id.owner)
+            });
+        // Scope a replacement to the server that allocated its ID, even if
+        // the well-known service name changes hands before this call arrives.
+        let (destination, replaces) = previous.map_or_else(
+            || (server.destination().clone(), NO_REPLACEMENT),
+            |id| (id.owner.clone().into(), id.id),
+        );
 
         let hints: HashMap<&str, Value<'_>> = HashMap::from([
             ("urgency", Value::U8(notification.urgency.as_hint())),
@@ -125,8 +152,20 @@ impl DesktopNotifier {
             EXPIRE_DEFAULT,
         );
 
-        match server.call::<_, _, u32>("Notify", &arguments) {
-            Ok(id) => Some(id),
+        let reply = connection
+            .call_method(
+                Some(destination),
+                PATH,
+                Some(INTERFACE),
+                "Notify",
+                &arguments,
+            )
+            .and_then(|reply| Ok((reply.body().deserialize()?, reply)));
+        match reply {
+            Ok((id, reply)) => reply.header().sender().map(|owner| NotificationId {
+                id,
+                owner: owner.to_owned(),
+            }),
             Err(error) => {
                 tracing::warn!(%error, title = %notification.title, "notification not delivered");
                 None
@@ -151,9 +190,24 @@ impl Notifier for DesktopNotifier {
             }
         }
 
-        let replaces = self.replacements.previous(notification.family);
-        if let Some(id) = self.send(notification, replaces) {
+        if let Some(id) = self.send(notification) {
             self.replacements.record(notification.family, id);
+        }
+    }
+
+    fn dismiss(&mut self, family: AlertFamily) {
+        let Some(id) = self.replacements.take(family) else {
+            return;
+        };
+        let Some(server) = &self.server else {
+            return;
+        };
+        // The user may already have dismissed the bubble. There is no need to
+        // wait for a reply from the desktop in the sampling loop.
+        let result = Proxy::new(server.connection(), id.owner, PATH, INTERFACE)
+            .and_then(|owner| owner.call_noreply("CloseNotification", &(id.id,)));
+        if let Err(error) = result {
+            tracing::debug!(%error, ?family, "could not dismiss notification");
         }
     }
 }

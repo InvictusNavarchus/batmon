@@ -11,6 +11,16 @@ release notes; v0.3.0 and earlier had none.
 
 ## [Unreleased]
 
+### Changed
+
+- Thermal anomaly alerts use the desktop's normal pop-up timeout and are logged
+  to the journal as warnings.
+
+### Fixed
+
+- The daemon dismisses critical low-battery and battery-overheating pop-ups
+  when their conditions clear.
+
 ## [0.10.0] - 2026-11-28
 
 **Upgrading from v0.8.4.** Re-run the installer to upgrade. When recording
