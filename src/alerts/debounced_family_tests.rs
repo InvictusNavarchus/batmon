@@ -108,9 +108,15 @@ fn the_heat_soak_body_reports_a_whole_degree() {
 fn a_thermal_anomaly_fires_when_the_machine_is_hot_but_idle() {
     // The August 20 incident: 84.1 °C at 8% CPU drawing 2.5 W.
     let mut engine = AlertEngine::new();
-    let titles = run(&mut engine, &repeat(&idle_cpu(84.1, 8.0, 2.5), 3));
+    let alerts: Vec<_> = repeat(&idle_cpu(84.1, 8.0, 2.5), 3)
+        .iter()
+        .flat_map(|sample| engine.evaluate(sample, &Thresholds::default()))
+        .collect();
 
-    assert_eq!(titles, vec!["CRITICAL: Thermal Anomaly"]);
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].title, "Warning: Thermal Anomaly");
+    assert_eq!(alerts[0].urgency, Urgency::Normal);
+    assert_eq!(alerts[0].icon, "dialog-warning");
 }
 
 #[test]
@@ -135,7 +141,7 @@ fn low_draw_qualifies_as_idle_even_when_utilisation_is_high() {
         .collect();
 
     assert_eq!(alerts.len(), 1);
-    assert_eq!(alerts[0].title, "CRITICAL: Thermal Anomaly");
+    assert_eq!(alerts[0].title, "Warning: Thermal Anomaly");
     assert!(alerts[0].body.contains("10.0 W"), "{:?}", alerts[0].body);
     assert!(!alerts[0].body.contains("60% CPU"), "{:?}", alerts[0].body);
 }

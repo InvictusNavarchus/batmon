@@ -268,11 +268,14 @@ LIMIT 5;"
 `batmon` features a stateful alerting engine with deadband hysteresis, debouncing, and priority escalation to prevent notification storms from flapping sensors:
 * **High Battery Temp Warning:** Alert when battery temp $\ge 45^\circ\text{C}$ (Critical at $50^\circ\text{C}$ with contextual cooling advice; re-arms below $42^\circ\text{C}$ / $47^\circ\text{C}$).
 * **Charging While Hot (Heat-Soak):** Alert when charging while CPU $\ge 85^\circ\text{C}$ (re-arms below $80^\circ\text{C}$).
+* **Thermal Anomaly:** Warning when the CPU stays hot during low workload. The pop-up uses the desktop's normal timeout, and the alert is also logged to the journal.
 * **Charge Limits:** Reminders to unplug at $\ge 80\%$ (re-arms below $75\%$) and plug in at $\le 20\%$ (Critical at $\le 10\%$ suppresses normal low alert; re-arms above $25\%$).
 * **Over-Voltage Charging:** Alert when charging voltage exceeds 15% above design voltage (re-arms at or below 10% above design voltage).
 * **Battery Health Degradation:** Warning when full capacity drops below $80\%$ of factory design (re-arms above $82\%$).
 
 Re-fired alerts **replace** their previous notification rather than stacking beside it, so a flapping sensor cannot bury the desktop even if it defeats the deadband.
+
+Critical low-battery and battery-overheating pop-ups use the desktop's critical urgency. While monitoring, Batmon closes its active critical pop-up after the corresponding condition clears, such as when you connect the charger or the battery cools below the critical recovery threshold. You can also dismiss either pop-up manually.
 
 > **Note:** The current alert rules focus on battery protection, because by the time the voltage or power really drops, the system will be shutting down anyway. The idea is to prevent these issues from happening in the first place, not to detect them after the fact. The flight recorder is there to capture the data in case something does happen.
 

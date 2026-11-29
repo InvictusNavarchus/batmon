@@ -88,13 +88,13 @@ impl AnomalyState {
             Self(state),
             Some(Notification {
                 family: AlertFamily::ThermalAnomaly,
-                title: "CRITICAL: Thermal Anomaly".to_owned(),
+                title: "Warning: Thermal Anomaly".to_owned(),
                 body: format!(
                     "CPU at {} °C during low workload ({detail}) – check cooling fans & ventilation",
                     format_decimals(temp, 0)
                 ),
-                urgency: Urgency::Critical,
-                icon: "dialog-error",
+                urgency: Urgency::Normal,
+                icon: "dialog-warning",
             }),
         )
     }

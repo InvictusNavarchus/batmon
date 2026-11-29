@@ -1,7 +1,7 @@
 #![allow(clippy::float_cmp)]
 
 use super::*;
-use crate::alerts::RecordingNotifier;
+use crate::alerts::{AlertFamily, RecordingNotifier, Urgency};
 use crate::db::Database;
 use crate::types::PowerState;
 
@@ -254,6 +254,7 @@ fn an_unreadable_tick_records_nothing_and_keeps_the_latch() {
         1,
         "the gap must not clear the latch, or recovery re-announces the alert"
     );
+    assert!(daemon.notifier.dismissed().is_empty());
 }
 
 #[test]
@@ -278,6 +279,84 @@ fn an_alert_is_announced_once_across_many_ticks() {
     }
 
     assert_eq!(daemon.notifier.delivered().len(), 1);
+}
+
+#[test]
+fn each_critical_alert_closes_once_when_its_own_condition_clears() {
+    let critical = Sample {
+        battery_temp_c: Some(51.0),
+        ..present(8.0, 4.0)
+    };
+    let missing_readings = Sample {
+        charge_pct: None,
+        battery_temp_c: None,
+        ..critical.clone()
+    };
+    let in_deadband = Sample {
+        charge_pct: Some(12.0),
+        battery_temp_c: Some(48.0),
+        ..critical.clone()
+    };
+    let plugged_in = Sample {
+        charge_pct: None,
+        power_state: PowerState::AcIdle,
+        ..in_deadband.clone()
+    };
+    let cooled = Sample {
+        battery_temp_c: Some(46.0),
+        ..plugged_in.clone()
+    };
+    let mut daemon = daemon(Scripted::new(vec![
+        critical,
+        missing_readings,
+        in_deadband,
+        plugged_in,
+        cooled,
+    ]));
+
+    daemon.run_tick();
+    assert_eq!(
+        daemon.notifier.titles(),
+        ["CRITICAL: Battery Low", "CRITICAL: Battery Overheating"]
+    );
+    assert!(
+        daemon
+            .notifier
+            .delivered()
+            .iter()
+            .all(|alert| alert.urgency == Urgency::Critical)
+    );
+
+    daemon.run_tick();
+    daemon.run_tick();
+    assert!(daemon.notifier.dismissed().is_empty());
+
+    daemon.run_tick();
+    assert_eq!(daemon.notifier.dismissed(), [AlertFamily::Charge]);
+
+    daemon.run_tick();
+    daemon.run_tick();
+    assert_eq!(
+        daemon.notifier.dismissed(),
+        [AlertFamily::Charge, AlertFamily::BatteryTemp]
+    );
+    assert_eq!(daemon.notifier.delivered().len(), 2);
+}
+
+#[test]
+fn a_critical_charge_alert_also_closes_on_charge_recovery() {
+    let mut daemon = daemon(Scripted::new(vec![
+        present(8.0, 4.0),
+        present(16.0, 8.0),
+        present(8.0, 4.0),
+    ]));
+
+    daemon.run_tick();
+    daemon.run_tick();
+    assert_eq!(daemon.notifier.dismissed(), [AlertFamily::Charge]);
+
+    daemon.run_tick();
+    assert_eq!(daemon.notifier.titles(), ["CRITICAL: Battery Low"; 2]);
 }
 
 #[test]
@@ -727,6 +806,7 @@ fn confirmed_absence_rearms_a_previously_fired_charge_alert() {
         daemon.run_tick();
     }
     assert_eq!(daemon.notifier.delivered().len(), 2);
+    assert_eq!(daemon.notifier.dismissed(), [AlertFamily::Charge]);
 }
 
 #[test]

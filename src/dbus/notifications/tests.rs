@@ -10,49 +10,84 @@ fn notification(family: AlertFamily) -> Notification {
     }
 }
 
+fn returned_id(id: u32) -> NotificationId {
+    NotificationId {
+        id,
+        owner: UniqueName::try_from(":1.42").unwrap(),
+    }
+}
+
 #[test]
 fn a_family_with_no_history_asks_for_a_new_bubble() {
     let ids = ReplacementIds::default();
-    assert_eq!(ids.previous(AlertFamily::Charge), NO_REPLACEMENT);
+    assert!(ids.previous(AlertFamily::Charge).is_none());
 }
 
 #[test]
 fn a_recorded_identifier_is_offered_back_for_the_same_family() {
     let mut ids = ReplacementIds::default();
-    ids.record(AlertFamily::Charge, 42);
+    ids.record(AlertFamily::Charge, returned_id(42));
 
-    assert_eq!(ids.previous(AlertFamily::Charge), 42);
+    assert_eq!(ids.previous(AlertFamily::Charge).unwrap().id, 42);
 }
 
 #[test]
 fn families_replace_their_own_bubbles_and_not_each_others() {
     // A thermal alert must not overwrite a low-battery bubble.
     let mut ids = ReplacementIds::default();
-    ids.record(AlertFamily::Charge, 42);
-    ids.record(AlertFamily::BatteryTemp, 43);
+    ids.record(AlertFamily::Charge, returned_id(42));
+    ids.record(AlertFamily::BatteryTemp, returned_id(43));
 
-    assert_eq!(ids.previous(AlertFamily::Charge), 42);
-    assert_eq!(ids.previous(AlertFamily::BatteryTemp), 43);
-    assert_eq!(ids.previous(AlertFamily::Health), NO_REPLACEMENT);
+    assert_eq!(ids.previous(AlertFamily::Charge).unwrap().id, 42);
+    assert_eq!(ids.previous(AlertFamily::BatteryTemp).unwrap().id, 43);
+    assert!(ids.previous(AlertFamily::Health).is_none());
 }
 
 #[test]
 fn a_later_identifier_supersedes_the_earlier_one() {
     let mut ids = ReplacementIds::default();
-    ids.record(AlertFamily::Charge, 42);
-    ids.record(AlertFamily::Charge, 77);
+    ids.record(AlertFamily::Charge, returned_id(42));
+    ids.record(AlertFamily::Charge, returned_id(77));
 
-    assert_eq!(ids.previous(AlertFamily::Charge), 77);
+    assert_eq!(ids.previous(AlertFamily::Charge).unwrap().id, 77);
 }
 
 #[test]
 fn a_server_that_returns_no_handle_leaves_nothing_to_replace() {
     // Zero is not a bubble; storing it would ask to replace bubble zero.
     let mut ids = ReplacementIds::default();
-    ids.record(AlertFamily::Charge, 42);
-    ids.record(AlertFamily::Charge, NO_REPLACEMENT);
+    ids.record(AlertFamily::Charge, returned_id(42));
+    ids.record(AlertFamily::Charge, returned_id(NO_REPLACEMENT));
 
-    assert_eq!(ids.previous(AlertFamily::Charge), NO_REPLACEMENT);
+    assert!(ids.previous(AlertFamily::Charge).is_none());
+}
+
+#[test]
+fn dismissing_a_family_forgets_only_its_own_notification() {
+    let mut notifier = disconnected();
+    notifier
+        .replacements
+        .record(AlertFamily::Charge, returned_id(42));
+    notifier
+        .replacements
+        .record(AlertFamily::BatteryTemp, returned_id(43));
+
+    notifier.dismiss(AlertFamily::Charge);
+
+    assert!(
+        notifier
+            .replacements
+            .previous(AlertFamily::Charge)
+            .is_none()
+    );
+    assert_eq!(
+        notifier
+            .replacements
+            .previous(AlertFamily::BatteryTemp)
+            .unwrap()
+            .id,
+        43
+    );
 }
 
 #[test]
@@ -129,8 +164,10 @@ fn a_disconnected_notifier_records_no_replacement_ids() {
     let mut notifier = disconnected();
     notifier.deliver(&notification(AlertFamily::Charge));
 
-    assert_eq!(
-        notifier.replacements.previous(AlertFamily::Charge),
-        NO_REPLACEMENT
+    assert!(
+        notifier
+            .replacements
+            .previous(AlertFamily::Charge)
+            .is_none()
     );
 }

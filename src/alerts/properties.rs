@@ -375,7 +375,7 @@ mod coverage {
 
 proptest! {
     #[test]
-    fn missing_inputs_preserve_charge_health_and_charging_voltage_latches(
+    fn missing_inputs_preserve_latches_without_evidence_of_recovery(
         sample in arb_sample(),
         charge_state in prop::sample::select(vec![super::ChargeState::Normal, super::ChargeState::HighFired, super::ChargeState::LowFired, super::ChargeState::CriticalFired]),
         fired in any::<bool>(),
@@ -393,11 +393,13 @@ proptest! {
         let t = Thresholds::default();
         let health = if fired { super::HealthState::Fired } else { super::HealthState::Normal };
         let voltage = if fired { super::VoltageState::Fired } else { super::VoltageState::Normal };
-        prop_assert_eq!(charge_state.step(&sample, &t).0, charge_state);
         prop_assert_eq!(health.step(&sample, &t).0, health);
         prop_assert_eq!(voltage.step(&sample, &t).0, voltage);
+        // Confirmed charging is enough to clear a discharge alert even when
+        // its charge reading is missing. Stay on battery to test the gap.
         sample.is_charging = false;
         sample.power_state = PowerState::Discharging;
+        prop_assert_eq!(charge_state.step(&sample, &t).0, charge_state);
         sample.cpu_temp_c = Some(90.0);
         let mut anomaly = super::AnomalyState::default();
         for _ in 0..=t.cpu_anomaly_debounce_samples {

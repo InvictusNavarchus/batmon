@@ -11,6 +11,17 @@ release notes; v0.3.0 and earlier had none.
 
 ## [Unreleased]
 
+### Changed
+
+- **Behaviour change:** thermal anomaly alerts now appear as "Warning: Thermal
+  Anomaly", use the desktop's normal pop-up timeout, and are logged to the
+  journal as warnings.
+
+### Fixed
+
+- Critical low-battery and battery-overheating pop-ups could stay on screen
+  after their conditions cleared.
+
 ## [0.10.0] - 2026-11-28
 
 **Upgrading from v0.8.4.** Re-run the installer to upgrade. When recording

@@ -75,6 +75,12 @@ pub trait Notifier {
     /// no notification daemon, a locked greeter — must never take the recorder
     /// down with it; implementations log and move on.
     fn deliver(&mut self, notification: &Notification);
+
+    /// Dismiss a critical alert that no longer describes the current state.
+    ///
+    /// Like delivery, this is best effort. Implementations that never display
+    /// an alert can leave this empty.
+    fn dismiss(&mut self, family: AlertFamily);
 }
 
 /// A notifier that keeps everything it is given.
@@ -84,6 +90,7 @@ pub trait Notifier {
 #[derive(Debug, Default)]
 pub struct RecordingNotifier {
     delivered: Vec<Notification>,
+    dismissed: Vec<AlertFamily>,
 }
 
 impl RecordingNotifier {
@@ -98,6 +105,11 @@ impl RecordingNotifier {
         &self.delivered
     }
 
+    #[must_use]
+    pub fn dismissed(&self) -> &[AlertFamily] {
+        &self.dismissed
+    }
+
     /// Titles only — the usual granularity for asserting on a sequence.
     #[must_use]
     pub fn titles(&self) -> Vec<&str> {
@@ -107,12 +119,17 @@ impl RecordingNotifier {
     /// Forget everything, so one test can assert across several phases.
     pub fn clear(&mut self) {
         self.delivered.clear();
+        self.dismissed.clear();
     }
 }
 
 impl Notifier for RecordingNotifier {
     fn deliver(&mut self, notification: &Notification) {
         self.delivered.push(notification.clone());
+    }
+
+    fn dismiss(&mut self, family: AlertFamily) {
+        self.dismissed.push(family);
     }
 }
 
@@ -122,6 +139,8 @@ pub struct NullNotifier;
 
 impl Notifier for NullNotifier {
     fn deliver(&mut self, _notification: &Notification) {}
+
+    fn dismiss(&mut self, _family: AlertFamily) {}
 }
 
 #[cfg(test)]
