@@ -77,7 +77,7 @@ jobs:
         if: ${{ matrix.use_cross }}
         uses: taiki-e/install-action@v2
         with:
-          tool: cross
+          tool: cross@0.2.5
 
       - name: Build binary
         run: |
