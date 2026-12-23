@@ -47,6 +47,9 @@ refuses otherwise.
 Run `sh scripts/validate.sh` locally. The release workflow and cargo-release's
 pre-release hook use this same entry point; a failure stops local release
 preparation before the release commit and tag. Dry-run previews also validate.
+The CI workflow runs it on pull requests and pushes to `master`, so failures
+specific to GitHub's runners can appear before a tag is public. Releasing does
+not require that run to pass.
 The cargo-release hook checks the changelog before validation. In GitHub Actions,
 the changelog check runs during tag-triggered publishing, after validation and
 builds; manual workflow runs skip publishing and that check. Validation may leave
@@ -62,7 +65,7 @@ Lefthook remains a separate commit-time check, not the release gate.
 
 Update Python test dependencies intentionally with
 `uv lock --script scripts/validate.py --upgrade` and commit the resulting lockfile.
-Keep the uv version in the script and workflow aligned when upgrading it.
+Keep the uv version in the script and both workflows aligned when upgrading it.
 The Python minor version and dependency graph are controlled; Python patch
 versions, OS, drivers, and system libraries may still differ. CI independently
 builds both release targets; local validation does not cross-compile them.
