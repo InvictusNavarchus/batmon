@@ -19,8 +19,10 @@ them, and how to write the changelog entries that become the release notes.
    ```
 
    cargo-release is dry-run by default and has no interactive prompts. The
-   preview shows the version bump and the changelog rollover, and fails if the
-   Unreleased section is empty.
+   preview shows the version bump and the changelog rollover. It fails if the
+   Unreleased section is empty or CI has not passed for the current commit, so
+   push first and wait for the CI workflow. Checking CI needs network access and
+   a logged-in `gh`.
 3. **Perform it:**
 
    ```bash
@@ -48,9 +50,9 @@ Run `sh scripts/validate.sh` locally. The release workflow and cargo-release's
 pre-release hook use this same entry point; a failure stops local release
 preparation before the release commit and tag. Dry-run previews also validate.
 The CI workflow runs it on pull requests and pushes to `master`, so failures
-specific to GitHub's runners can appear before a tag is public. Releasing does
-not require that run to pass.
-The cargo-release hook checks the changelog before validation. In GitHub Actions,
+specific to GitHub's runners can appear before a tag is public.
+The cargo-release hook checks the changelog, then requires a successful CI run on
+`master` for the current commit, then validates. In GitHub Actions,
 the changelog check runs during tag-triggered publishing, after validation and
 builds; manual workflow runs skip publishing and that check. Validation may leave
 version/changelog edits from release preparation when it fails; inspect them
@@ -87,11 +89,18 @@ nothing is ever replaced.
 
 ### An empty section blocks the release
 
-A `pre-release-hook` runs
-[`scripts/release-notes.sh`](../scripts/release-notes.sh) on the section being
-released and aborts if it has no entries. The check runs before the tag
+The `pre-release-hook`, [`scripts/pre-release.sh`](../scripts/pre-release.sh),
+runs [`scripts/release-notes.sh`](../scripts/release-notes.sh) on the section
+being released and aborts if it has no entries. The check runs before the tag
 exists, where adding the missing entry is cheap; after the tag is pushed,
 fixing it means deleting and re-pushing the tag.
+
+### Missing CI blocks the release
+
+The same hook asks GitHub for a successful `ci.yml` run on `master` for `HEAD`.
+Unpushed commits, a run still in progress, and a failed run all stop the release
+before the commit and tag exist. The version bump commit is created afterwards,
+so it has no CI result yet; the release workflow validates it.
 
 ### The workflow publishes last
 
