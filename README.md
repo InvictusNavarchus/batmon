@@ -470,7 +470,7 @@ python3 tests/install.py
 # Plotting tests with temporary databases and headless rendering
 uv run --with 'matplotlib>=3.10,<4' --with 'seaborn>=0.13.2,<0.14' python -B tests/plot.py
 
-# Lints, denied in the pre-commit hook
+# Lints, denied in the pre-commit hook and release validation
 cargo clippy --all-targets -- -D warnings
 
 # Formatting

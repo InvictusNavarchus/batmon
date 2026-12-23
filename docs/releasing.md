@@ -61,9 +61,10 @@ before retrying.
 Install rustup/Cargo and uv 0.13.1. Rust is pinned in `rust-toolchain.toml`;
 uv provisions managed Python 3.11 and uses `scripts/validate.py.lock` for test
 packages. Initial runs require network access for tools and dependencies.
-The gate runs locked Rust tests, isolated installer tests, and headless plotting
-tests in order, stopping on failure. It never changes the live installation.
-Lefthook remains a separate commit-time check, not the release gate.
+The gate checks formatting and Clippy, then runs locked Rust tests, isolated
+installer tests, and headless plotting tests in order, stopping on failure. It
+reports formatting problems without fixing them and never changes the live
+installation. Lefthook remains a separate commit-time check, not the release gate.
 
 Update Python test dependencies intentionally with
 `uv lock --script scripts/validate.py --upgrade` and commit the resulting lockfile.
@@ -106,8 +107,7 @@ so it has no CI result yet; the release workflow validates it.
 
 On a pushed `v*` tag, the workflow:
 
-1. verifies the tag matches the Cargo version and runs `cargo test --locked`,
-   isolated installer tests, and headless plotting tests using uv;
+1. verifies the tag matches the Cargo version and runs the shared validation;
 2. builds `x86_64` and `aarch64` musl binaries with `--locked`, packaging each
    together with the standalone `batmon-plot` script. Each archive has a
    `.sha256` covering both files;
