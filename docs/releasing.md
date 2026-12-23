@@ -110,11 +110,12 @@ On a pushed `v*` tag, the workflow:
 1. verifies the tag matches the Cargo version and runs the shared validation;
 2. builds `x86_64` and `aarch64` musl binaries with `--locked`, packaging each
    together with the standalone `batmon-plot` script. Each archive has a
-   `.sha256` covering both files;
+   `.sha256` covering both files. A binary that is not static fails the build;
 3. extracts that version's section from `CHANGELOG.md` as the notes, failing if
    it is empty;
 4. creates the release **as a draft** with every archive attached;
-5. makes it public.
+5. makes it public, marked as a prerelease if the version has a suffix such as
+   `-rc.1`, so the installer never picks it as the latest release.
 
 The build matrix waits for validation. A manually pushed tag cannot bypass the
 version check or test suite. Manual workflow runs perform validation and builds
