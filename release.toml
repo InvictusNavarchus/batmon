@@ -28,14 +28,9 @@ pre-release-replacements = [
   { file = "CHANGELOG.md", search = '(?m)^\[Unreleased\]: .*$', replace = "[Unreleased]: {{repository}}/compare/{{tag_name}}...HEAD\n[{{version}}]: {{repository}}/compare/v{{prev_version}}...{{tag_name}}", exactly = 1, prerelease = true },
 ]
 
-# Refuse to release with nothing under the heading, since that section is the
-# release notes. The hook runs after the replacements but also during a dry
-# run, which does not write them — so the section to check is still called
-# Unreleased in a preview and already renamed in a real run.
-pre-release-hook = [
-  "sh", "-c",
-  'if [ "$DRY_RUN" = true ]; then v=Unreleased; else v="$NEW_VERSION"; fi; scripts/release-notes.sh "$v" >/dev/null && sh scripts/validate.sh',
-]
+# Checks the release notes, the CI result for the current commit, and the source.
+# Runs before the commit and tag exist, so a failure leaves no tag behind.
+pre-release-hook = ["bash", "scripts/pre-release.sh"]
 
 # GitHub releases are not created here. cargo-release stops at the pushed tag;
 # .github/workflows/release.yml builds from it and publishes the release, with
