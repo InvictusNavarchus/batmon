@@ -23,6 +23,8 @@ def main():
                    MPLBACKEND="Agg", MPLCONFIGDIR=temporary,
                    PYTHONDONTWRITEBYTECODE="1")
         for command in (
+            ["cargo", "fmt", "--check"],
+            ["cargo", "clippy", "--locked", "--all-targets", "--all-features", "--", "-D", "warnings"],
             ["cargo", "test", "--locked"],
             [sys.executable, "-B", "tests/install.py"],
             [sys.executable, "-B", "tests/plot.py"],

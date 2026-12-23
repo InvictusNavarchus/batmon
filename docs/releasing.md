@@ -61,9 +61,10 @@ before retrying.
 Install rustup/Cargo and uv 0.13.1. Rust is pinned in `rust-toolchain.toml`;
 uv provisions managed Python 3.11 and uses `scripts/validate.py.lock` for test
 packages. Initial runs require network access for tools and dependencies.
-The gate runs locked Rust tests, isolated installer tests, and headless plotting
-tests in order, stopping on failure. It never changes the live installation.
-Lefthook remains a separate commit-time check, not the release gate.
+The gate checks formatting and Clippy, then runs locked Rust tests, isolated
+installer tests, and headless plotting tests in order, stopping on failure. It
+reports formatting problems without fixing them and never changes the live
+installation. Lefthook remains a separate commit-time check, not the release gate.
 
 Update Python test dependencies intentionally with
 `uv lock --script scripts/validate.py --upgrade` and commit the resulting lockfile.
@@ -106,15 +107,15 @@ so it has no CI result yet; the release workflow validates it.
 
 On a pushed `v*` tag, the workflow:
 
-1. verifies the tag matches the Cargo version and runs `cargo test --locked`,
-   isolated installer tests, and headless plotting tests using uv;
+1. verifies the tag matches the Cargo version and runs the shared validation;
 2. builds `x86_64` and `aarch64` musl binaries with `--locked`, packaging each
    together with the standalone `batmon-plot` script. Each archive has a
-   `.sha256` covering both files;
+   `.sha256` covering both files. A binary that is not static fails the build;
 3. extracts that version's section from `CHANGELOG.md` as the notes, failing if
    it is empty;
 4. creates the release **as a draft** with every archive attached;
-5. makes it public.
+5. makes it public, marked as a prerelease if the version has a suffix such as
+   `-rc.1`, so the installer never picks it as the latest release.
 
 The build matrix waits for validation. A manually pushed tag cannot bypass the
 version check or test suite. Manual workflow runs perform validation and builds
@@ -219,48 +220,6 @@ implementation. Existing databases carry over unchanged.
 ```
 
 ## 4. Gotchas and recovery
-
-### Investigating sampling timing failures
-
-The manual **Diagnose sampling cadence** workflow (`diagnose-cadence.yml`)
-accepts a source tag or commit, defaulting to `v0.9.0`. Once the workflow is
-available on the default branch, run it from Actions or with:
-
-```bash
-gh workflow run diagnose-cadence.yml -f source_ref=v0.9.0
-```
-
-Use the original `v0.9.0` tag to reproduce host-sensor contention. Newer CLI
-tests explicitly isolate hwmon, power-supply inputs, and D-Bus in their shared
-command helper; those overrides take precedence over the diagnostic workflow's
-inherited environment, so newer refs no longer provide a real-host comparison.
-
-It builds the CLI tests once, then compares host sensors with a simulated hwmon
-sensor and empty power-supply tree on the same runner. Both cases disable D-Bus;
-the existing tests provide temporary batteries and database homes. CPU, DRM,
-and procfs reads still use the runner. The comparison runs both the full CLI
-suite (preserving concurrent reads from the release tests) and the exact
-`daemon_ticks_stay_on_a_one_second_cadence` test alone with one test thread.
-Within each scope, each case runs twice without tracing, in reversed order,
-then once under `strace`. Compare scopes to investigate whether concurrent
-test processes contribute to delays; isolated success alone does not reproduce
-the original release conditions. All twelve cases run even after failures,
-with bounded execution and process-group termination on timeout.
-
-Download the `cadence-diagnostics-*` artifact for exit statuses, test logs,
-system-call durations and paths, source SHA, toolchain, and runner details.
-Tracing adds overhead: use untraced runs to judge cadence and traces to locate
-slow operations. A simulated-only success suggests the replaced inputs may
-contribute, but transient runner load or scheduling can also explain differences.
-Shared CPU, DRM, and procfs inputs are not ruled out. Neither case reproduces D-Bus
-behavior from the original release run. Different manual runs may land on
-different cloud providers; retain their runner setup logs when comparing them.
-
-This temporary investigation workflow has read-only repository permissions and
-cannot publish a release. It does not replace release validation or relax test
-assertions. Remove it after the investigation is resolved.
-
-### Other recovery cases
 
 - **Keep exactly one `## [Unreleased]` heading and `[Unreleased]: ...` link.**
   The rollover matches those complete lines and refuses missing or duplicate

@@ -27,7 +27,7 @@ jobs:
     name: Validate source
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install repository Rust toolchain
         run: rustup show
@@ -41,7 +41,7 @@ jobs:
           fi
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@v10.3.3
         with:
           version: "0.13.1"
           enable-cache: false
@@ -52,7 +52,7 @@ jobs:
   build-release:
     needs: validate
     name: Build (${{ matrix.target }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -64,7 +64,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         run: rustup target add '${{ matrix.target }}'
@@ -87,6 +87,17 @@ jobs:
             cargo build --release --locked --target ${{ matrix.target }}
           fi
 
+      - name: Verify the binary is static
+        env:
+          BIN: target/${{ matrix.target }}/release/batmon
+        run: |
+          readelf -l "$BIN" > "$RUNNER_TEMP/segments.txt"
+          readelf -d "$BIN" > "$RUNNER_TEMP/dynamic.txt"
+          if grep -q INTERP "$RUNNER_TEMP/segments.txt" || grep -q '(NEEDED)' "$RUNNER_TEMP/dynamic.txt"; then
+            echo "::error::$BIN needs a dynamic loader or shared libraries."
+            exit 1
+          fi
+
       - name: Package archive
         run: |
           BIN="target/${{ matrix.target }}/release/batmon"
@@ -100,7 +111,7 @@ jobs:
       # Hand the archive to the publish job rather than attaching it here, so
       # no target is ever on a public release before every target has built.
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: batmon-${{ matrix.target }}
           path: |
@@ -112,16 +123,16 @@ jobs:
     name: Publish release
     needs: build-release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -136,14 +147,21 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           scripts/release-notes.sh "${TAG#v}" > notes.md
+
+          # A prerelease must not become releases/latest, which install.sh uses.
+          # Build metadata after "+" may contain hyphens; it is not a prerelease.
+          prerelease=false
+          case "${TAG%%+*}" in *-*) prerelease=true ;; esac
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != "true" ]; then
               echo "::error::$TAG is already published; refusing to replace its assets."
               exit 1
             fi
-            gh release edit "$TAG" --notes-file notes.md
+            gh release edit "$TAG" --notes-file notes.md --prerelease="$prerelease"
           else
-            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file notes.md
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" \
+              --notes-file notes.md --prerelease="$prerelease"
           fi
 
           gh release upload "$TAG" dist/* --clobber
