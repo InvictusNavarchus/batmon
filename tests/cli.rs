@@ -145,10 +145,10 @@ fn oneshot_creates_both_databases_and_records_one_sample() {
 
     assert_eq!(
         query::<i64>(&historical, "PRAGMA user_version"),
-        12,
+        13,
         "history must be migrated to the shipped schema"
     );
-    assert_eq!(query::<i64>(&debug, "PRAGMA user_version"), 10);
+    assert_eq!(query::<i64>(&debug, "PRAGMA user_version"), 11);
 
     assert_eq!(query::<i64>(&historical, "SELECT count(*) FROM samples"), 1);
     assert_eq!(query::<i64>(&debug, "SELECT count(*) FROM samples"), 1);
@@ -156,7 +156,7 @@ fn oneshot_creates_both_databases_and_records_one_sample() {
     assert_eq!(
         query::<i64>(
             &debug,
-            "SELECT cpu_temp_c IS NULL AND gpu_temp_c IS NULL AND nvme_temp_c IS NULL
+            "SELECT cpu_temp_c IS NULL AND gpu_temp_c IS NULL AND system_drive_temp_c IS NULL
              AND gpu_power_w IS NULL AND ac_online IS NULL FROM samples"
         ),
         1
@@ -232,7 +232,7 @@ fn oneshot_is_idempotent_and_appends() {
 
     let historical = database_dir(home.path()).join("battery.db");
     assert_eq!(query::<i64>(&historical, "SELECT count(*) FROM samples"), 3);
-    assert_eq!(query::<i64>(&historical, "PRAGMA user_version"), 12);
+    assert_eq!(query::<i64>(&historical, "PRAGMA user_version"), 13);
 }
 
 #[test]

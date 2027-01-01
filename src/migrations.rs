@@ -133,6 +133,16 @@ fn standardise_column_names(conn: &Connection, table: &str) -> Result<()> {
     Ok(())
 }
 
+/// Retire `nvme_temp_c`, which could hold any drive's temperature.
+///
+/// It recorded whichever NVMe sensor was found first, and that order changes
+/// between boots. The readings are kept under a name that says so, rather than
+/// carried into the new column: nothing stored with a row identifies its drive.
+fn separate_system_drive_temperature(conn: &Connection) -> Result<()> {
+    rename_column_if_exists(conn, "samples", "nvme_temp_c", "nvme_unverified_temp_c")?;
+    add_column_if_not_exists(conn, "samples", "system_drive_temp_c", "REAL")
+}
+
 // ── historical database (battery.db) ─────────────────────────────────
 
 /// Ladder for the permanent downsampled history. Field databases sit at 7.
@@ -259,6 +269,11 @@ pub const HISTORICAL_MIGRATIONS: &[Migration] = &[
             );",
             )
         },
+    },
+    Migration {
+        version: 13,
+        name: "separate_system_drive_temperature",
+        up: separate_system_drive_temperature,
     },
 ];
 
@@ -394,6 +409,11 @@ pub const DEBUG_MIGRATIONS: &[Migration] = &[
             );",
             )
         },
+    },
+    Migration {
+        version: 11,
+        name: "separate_system_drive_temperature",
+        up: separate_system_drive_temperature,
     },
 ];
 

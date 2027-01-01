@@ -18,7 +18,7 @@ import sys
 PANELS = (
     ("Temperature", "°C", (
         ("cpu_temp_c", "CPU"), ("gpu_temp_c", "GPU"),
-        ("nvme_temp_c", "NVMe"), ("battery_temp_c", "Battery"),
+        ("system_drive_temp_c", "System drive"), ("battery_temp_c", "Battery"),
     )),
     ("Power", "W", (("power_w", "Battery"), ("gpu_power_w", "GPU"))),
     ("Utilization", "%", (
@@ -116,7 +116,7 @@ def create_figure(samples, start, end, source, database, show=False, timezone_na
         "grid.alpha": 0.25, "axes.titleweight": "bold",
     })
     figure, axes = plt.subplots(3, 1, figsize=(12, 9), sharex=True)
-    colors = dict(zip(("CPU", "GPU", "NVMe", "Battery", "Memory"),
+    colors = dict(zip(("CPU", "GPU", "System drive", "Battery", "Memory"),
                       sns.color_palette("colorblind", 5)))
     interval = 1 if source == "debug" else 60
     for axis, (title, unit, fields) in zip(axes, PANELS):

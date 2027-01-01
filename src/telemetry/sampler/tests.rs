@@ -1,5 +1,6 @@
 #![allow(clippy::float_cmp)]
 
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use super::*;
@@ -31,7 +32,7 @@ impl Machine {
         let root = TempDir::new().unwrap();
         let at = |name: &str| root.path().join(name);
 
-        for dir in ["power_supply/BAT0", "hwmon", "cpu", "drm", "proc"] {
+        for dir in ["power_supply/BAT0", "hwmon", "cpu", "drm", "proc", "sys"] {
             std::fs::create_dir_all(at(dir)).unwrap();
         }
 
@@ -41,6 +42,7 @@ impl Machine {
             hwmon_base: at("hwmon"),
             cpu_base: at("cpu"),
             drm_base: at("drm"),
+            sysfs_base: at("sys"),
             proc_base: at("proc"),
             db_dir: at("db"),
         };
@@ -140,6 +142,16 @@ fn assembles_a_complete_sample_from_every_source() {
         ],
     );
     machine.hwmon("hwmon2", &[("name", "nvme"), ("temp1_input", "41850")]);
+    let drive = machine.root().join("sys/devices/nvme0");
+    let partition = drive.join("nvme0n1/nvme0n1p3");
+    std::fs::create_dir_all(&partition).unwrap();
+    std::fs::create_dir_all(machine.root().join("sys/dev/block")).unwrap();
+    symlink(&drive, machine.root().join("hwmon/hwmon2/device")).unwrap();
+    symlink(&partition, machine.root().join("sys/dev/block/259:8")).unwrap();
+    machine.proc(&[(
+        "self/mountinfo",
+        "46 1 259:8 / / rw shared:1 - ext4 /dev/nvme0n1p3 rw\n",
+    )]);
     std::fs::create_dir_all(machine.root().join("cpu/cpu0/cpufreq")).unwrap();
     std::fs::write(
         machine.root().join("cpu/cpu0/cpufreq/scaling_cur_freq"),
@@ -179,7 +191,7 @@ fn assembles_a_complete_sample_from_every_source() {
 
     assert_eq!(sample.cpu_temp_c, Some(48.5));
     assert_eq!(sample.gpu_temp_c, Some(44.0));
-    assert_eq!(sample.nvme_temp_c, Some(41.9));
+    assert_eq!(sample.system_drive_temp_c, Some(41.9));
     assert_eq!(sample.gpu_power_w, Some(9.12));
     assert_eq!(sample.battery_temp_c, None);
 

@@ -102,7 +102,12 @@ impl Sampler {
     #[must_use]
     pub fn new(paths: Paths, estimates: Box<dyn TimeEstimates>) -> Self {
         let battery = BatteryReader::new(paths.battery.clone());
-        let thermal = ThermalReader::new(paths.battery.clone(), paths.hwmon_base.clone());
+        let thermal = ThermalReader::new(
+            paths.battery.clone(),
+            paths.hwmon_base.clone(),
+            paths.proc_base.clone(),
+            paths.sysfs_base.clone(),
+        );
         let proc = ProcReader::new(paths.proc_base.clone());
         let processes = ProcessReader::new(paths.proc_base.clone());
 
@@ -261,7 +266,7 @@ impl TelemetrySource for Sampler {
             time_to_full_s,
             cpu_temp_c: thermals.cpu_c,
             gpu_temp_c: thermals.gpu_c,
-            nvme_temp_c: thermals.nvme_c,
+            system_drive_temp_c: thermals.system_drive_c,
             cpu_pct,
             iowait_pct,
             mem_pct,

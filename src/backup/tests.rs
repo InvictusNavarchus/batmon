@@ -14,6 +14,7 @@ fn paths(db_dir: &Path) -> Paths {
         hwmon_base: PathBuf::from("/hwmon"),
         cpu_base: PathBuf::from("/cpu"),
         drm_base: PathBuf::from("/drm"),
+        sysfs_base: PathBuf::from("/sys"),
         proc_base: PathBuf::from("/proc"),
         db_dir: db_dir.to_path_buf(),
     }

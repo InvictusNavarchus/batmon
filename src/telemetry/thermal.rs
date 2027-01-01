@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::formats::parse_number;
+use crate::telemetry::drive::root_block_devices;
 use crate::units::{Celsius, MICRO};
 
 /// Drivers that report a CPU package or core temperature.
@@ -21,6 +22,9 @@ const CPU_DRIVERS: &[&str] = &[
 
 /// Drivers that report a GPU temperature.
 const GPU_DRIVERS: &[&str] = &["amdgpu", "i915", "xe", "nouveau"];
+
+/// Drivers that report a drive temperature: NVMe, and SATA through `drivetemp`.
+const DRIVE_DRIVERS: &[&str] = &["nvme", "drivetemp"];
 
 /// Highest `tempN_*` index searched when hunting for a labelled sensor.
 const MAX_LABELLED_SENSORS: u8 = 16;
@@ -48,7 +52,8 @@ pub struct Thermals {
     pub battery_c: Option<f64>,
     pub cpu_c: Option<f64>,
     pub gpu_c: Option<f64>,
-    pub nvme_c: Option<f64>,
+    /// The drive holding `/`. Absent when that drive cannot be determined.
+    pub system_drive_c: Option<f64>,
     /// GPU package power, reported only by amdgpu.
     pub gpu_power_w: Option<f64>,
 }
@@ -59,7 +64,7 @@ struct Sensors {
     cpu: Option<PathBuf>,
     gpu_temp: Option<PathBuf>,
     gpu_power: Option<PathBuf>,
-    nvme: Option<PathBuf>,
+    system_drive: Option<PathBuf>,
     /// A `tempN_input` under the battery's own directory, used only when the
     /// battery exposes no `temp` attribute of its own.
     battery: Option<PathBuf>,
@@ -71,7 +76,7 @@ impl Sensors {
         self.cpu.is_none()
             || self.gpu_temp.is_none()
             || self.gpu_power.is_none()
-            || self.nvme.is_none()
+            || self.system_drive.is_none()
             || self.battery.is_none()
     }
 }
@@ -81,6 +86,8 @@ impl Sensors {
 pub struct ThermalReader {
     battery_dir: PathBuf,
     hwmon_base: PathBuf,
+    proc_base: PathBuf,
+    sysfs_base: PathBuf,
     sensors: Option<Sensors>,
     /// Reads since the last scan, for retrying an incomplete set.
     reads_since_scan: u32,
@@ -88,10 +95,17 @@ pub struct ThermalReader {
 
 impl ThermalReader {
     #[must_use]
-    pub fn new(battery_dir: impl Into<PathBuf>, hwmon_base: impl Into<PathBuf>) -> Self {
+    pub fn new(
+        battery_dir: impl Into<PathBuf>,
+        hwmon_base: impl Into<PathBuf>,
+        proc_base: impl Into<PathBuf>,
+        sysfs_base: impl Into<PathBuf>,
+    ) -> Self {
         Self {
             battery_dir: battery_dir.into(),
             hwmon_base: hwmon_base.into(),
+            proc_base: proc_base.into(),
+            sysfs_base: sysfs_base.into(),
             sensors: None,
             reads_since_scan: 0,
         }
@@ -117,13 +131,17 @@ impl ThermalReader {
             self.reads_since_scan = 0;
         }
 
-        let sensors = self
-            .sensors
-            .get_or_insert_with(|| scan(&self.hwmon_base, &self.battery_dir));
+        let sensors = self.sensors.get_or_insert_with(|| {
+            scan(
+                &self.hwmon_base,
+                &self.battery_dir,
+                &root_block_devices(&self.proc_base, &self.sysfs_base),
+            )
+        });
 
         let cpu_c = read_optional(sensors.cpu.as_deref());
         let gpu_c = read_optional(sensors.gpu_temp.as_deref());
-        let nvme_c = read_optional(sensors.nvme.as_deref());
+        let system_drive_c = read_optional(sensors.system_drive.as_deref());
         let gpu_power_w = sensors
             .gpu_power
             .as_deref()
@@ -140,7 +158,7 @@ impl ThermalReader {
         let expected = [
             (sensors.cpu.is_some(), cpu_c.is_some()),
             (sensors.gpu_temp.is_some(), gpu_c.is_some()),
-            (sensors.nvme.is_some(), nvme_c.is_some()),
+            (sensors.system_drive.is_some(), system_drive_c.is_some()),
             (sensors.gpu_power.is_some(), gpu_power_w.is_some()),
             (sensors.battery.is_some(), battery_hwmon.is_some()),
         ];
@@ -154,7 +172,7 @@ impl ThermalReader {
             battery_c,
             cpu_c: cpu_c.map(|c| c.rounded_tenth().get()),
             gpu_c: gpu_c.map(|c| c.rounded_tenth().get()),
-            nvme_c: nvme_c.map(|c| c.rounded_tenth().get()),
+            system_drive_c: system_drive_c.map(|c| c.rounded_tenth().get()),
             gpu_power_w,
         }
     }
@@ -173,10 +191,10 @@ fn attribute_temp(battery_dir: &Path) -> Option<Celsius> {
 
 /// Locate every sensor of interest under `hwmon_base`.
 ///
-/// Selection order matters and mirrors the original exactly: entries are visited
-/// in sorted name order, the first CPU driver that yields a usable reading wins,
-/// and NVMe takes the first match.
-fn scan(hwmon_base: &Path, battery_dir: &Path) -> Sensors {
+/// Entries are visited in sorted name order, and the first CPU driver that
+/// yields a usable reading wins. The drive is matched to `root_devices` instead,
+/// because hwmon order says nothing about which drive is which.
+fn scan(hwmon_base: &Path, battery_dir: &Path, root_devices: &[PathBuf]) -> Sensors {
     let mut sensors = Sensors {
         battery: scan_battery_hwmon(battery_dir),
         ..Sensors::default()
@@ -225,12 +243,26 @@ fn scan(hwmon_base: &Path, battery_dir: &Path) -> Sensors {
             }
         }
 
-        if sensors.nvme.is_none() && driver == "nvme" {
-            sensors.nvme = usable_temp(&device.join("temp1_input"));
+        if sensors.system_drive.is_none()
+            && DRIVE_DRIVERS.contains(&driver)
+            && holds_every_device(&device, root_devices)
+        {
+            sensors.system_drive = usable_temp(&device.join("temp1_input"));
         }
     }
 
     sensors
+}
+
+/// Whether the drive behind an hwmon entry contains all of `root_devices`.
+///
+/// Requiring all of them leaves the reading absent when `/` spans several
+/// drives, where naming any one of them the system drive would be a guess.
+fn holds_every_device(hwmon_device: &Path, root_devices: &[PathBuf]) -> bool {
+    let Ok(drive) = std::fs::canonicalize(hwmon_device.join("device")) else {
+        return false;
+    };
+    !root_devices.is_empty() && root_devices.iter().all(|device| device.starts_with(&drive))
 }
 
 /// Find the CPU package sensor for one device.

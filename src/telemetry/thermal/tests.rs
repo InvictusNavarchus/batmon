@@ -1,5 +1,7 @@
 #![allow(clippy::float_cmp)]
 
+use std::os::unix::fs::symlink;
+
 use super::*;
 use tempfile::TempDir;
 
@@ -14,11 +16,114 @@ fn device(base: &Path, name: &str, files: &[(&str, &str)]) {
 
 /// A reader over a fresh hwmon tree and an empty battery directory.
 fn reader(hwmon: &Path) -> ThermalReader {
-    ThermalReader::new(hwmon.join("__no_battery__"), hwmon)
+    reader_with_battery(&hwmon.join("__no_battery__"), hwmon)
+}
+
+/// A reader whose root filesystem cannot be traced to any drive.
+fn reader_with_battery(battery: &Path, hwmon: &Path) -> ThermalReader {
+    ThermalReader::new(battery, hwmon, "/nonexistent/proc", "/nonexistent/sys")
+}
+
+/// A machine whose drives are wired up in sysfs as the kernel does it: the
+/// hwmon entry and the partitions both resolve into the drive's own directory.
+struct Drives {
+    root: TempDir,
+}
+
+impl Drives {
+    fn new() -> Self {
+        let root = TempDir::new().unwrap();
+        for dir in ["hwmon", "proc/self", "sys/dev/block", "sys/class/block"] {
+            std::fs::create_dir_all(root.path().join(dir)).unwrap();
+        }
+        Self { root }
+    }
+
+    /// Add a drive with one partition, `{block}p1`.
+    fn drive(&self, hwmon: &str, driver: &str, block: &str, number: &str, temp: &str) {
+        let controller = self.root.path().join("sys/devices").join(block);
+        let partition = controller.join(block).join(format!("{block}p1"));
+        std::fs::create_dir_all(&partition).unwrap();
+        let sys = self.root.path().join("sys");
+        symlink(&partition, sys.join("dev/block").join(number)).unwrap();
+        symlink(
+            &partition,
+            sys.join("class/block").join(format!("{block}p1")),
+        )
+        .unwrap();
+
+        let base = self.root.path().join("hwmon");
+        device(&base, hwmon, &[("name", driver), ("temp1_input", temp)]);
+        symlink(&controller, base.join(hwmon).join("device")).unwrap();
+    }
+
+    fn mount_root_from(&self, number: &str) {
+        std::fs::write(
+            self.root.path().join("proc/self/mountinfo"),
+            format!("46 1 {number} / / rw shared:1 - ext4 /dev/root rw\n"),
+        )
+        .unwrap();
+    }
+
+    fn reader(&self) -> ThermalReader {
+        let at = |name: &str| self.root.path().join(name);
+        ThermalReader::new(at("no_battery"), at("hwmon"), at("proc"), at("sys"))
+    }
 }
 
 #[test]
-fn parses_an_amd_machine_with_gpu_power_and_nvme() {
+fn reads_the_drive_holding_root_whichever_order_the_drives_were_found_in() {
+    // Kernel and hwmon numbering swap between boots. Taking the first NVMe
+    // sensor recorded the other drive for months.
+    for (system_hwmon, other_hwmon) in [("hwmon2", "hwmon3"), ("hwmon3", "hwmon2")] {
+        let machine = Drives::new();
+        machine.drive(system_hwmon, "nvme", "nvme0n1", "259:1", "49850");
+        machine.drive(other_hwmon, "nvme", "nvme1n1", "259:5", "41850");
+        machine.mount_root_from("259:1");
+
+        assert_eq!(machine.reader().read().system_drive_c, Some(49.9));
+    }
+}
+
+#[test]
+fn a_sata_system_drive_is_read_even_when_an_nvme_drive_is_present() {
+    let machine = Drives::new();
+    machine.drive("hwmon0", "nvme", "nvme0n1", "259:1", "41000");
+    machine.drive("hwmon1", "drivetemp", "sda", "8:1", "33000");
+    machine.mount_root_from("8:1");
+
+    assert_eq!(machine.reader().read().system_drive_c, Some(33.0));
+}
+
+#[test]
+fn no_drive_is_reported_when_root_cannot_be_traced_to_one() {
+    let machine = Drives::new();
+    machine.drive("hwmon0", "nvme", "nvme0n1", "259:1", "41000");
+    assert_eq!(machine.reader().read().system_drive_c, None, "no mountinfo");
+
+    machine.mount_root_from("0:27");
+    assert_eq!(machine.reader().read().system_drive_c, None, "no device");
+}
+
+#[test]
+fn no_drive_is_reported_when_root_spans_two() {
+    let machine = Drives::new();
+    machine.drive("hwmon0", "nvme", "nvme0n1", "259:1", "41000");
+    machine.drive("hwmon1", "nvme", "nvme1n1", "259:5", "45000");
+    let sys = machine.root.path().join("sys");
+    let slaves = sys.join("devices/virtual/md0/slaves");
+    std::fs::create_dir_all(&slaves).unwrap();
+    for part in ["nvme0n1p1", "nvme1n1p1"] {
+        symlink(sys.join("class/block").join(part), slaves.join(part)).unwrap();
+    }
+    symlink(slaves.parent().unwrap(), sys.join("dev/block/9:0")).unwrap();
+    machine.mount_root_from("9:0");
+
+    assert_eq!(machine.reader().read().system_drive_c, None);
+}
+
+#[test]
+fn parses_an_amd_machine_with_gpu_power() {
     let tmp = TempDir::new().unwrap();
     device(
         tmp.path(),
@@ -34,17 +139,11 @@ fn parses_an_amd_machine_with_gpu_power_and_nvme() {
             ("power1_input", "9120000"),
         ],
     );
-    device(
-        tmp.path(),
-        "hwmon2",
-        &[("name", "nvme"), ("temp1_input", "41850")],
-    );
 
     let thermals = reader(tmp.path()).read();
 
     assert_eq!(thermals.cpu_c, Some(48.5));
     assert_eq!(thermals.gpu_c, Some(44.0));
-    assert_eq!(thermals.nvme_c, Some(41.9));
     assert_eq!(thermals.gpu_power_w, Some(9.12));
 }
 
@@ -119,7 +218,10 @@ fn parses_an_arm_machine_reporting_average_power() {
 
 #[test]
 fn a_missing_hwmon_tree_yields_no_readings() {
-    let mut reader = ThermalReader::new("/nonexistent/bat", "/nonexistent/hwmon");
+    let mut reader = reader_with_battery(
+        Path::new("/nonexistent/bat"),
+        Path::new("/nonexistent/hwmon"),
+    );
     assert_eq!(reader.read(), Thermals::default());
 }
 
@@ -158,14 +260,11 @@ fn an_empty_sensor_file_reads_as_absent_rather_than_zero_degrees() {
     // empty file parsed as 0 would therefore be stored and acted on, and a
     // reading of "cold" is what clears a thermal anomaly -- so a briefly empty
     // sensor file could silently retract a real overheating alert.
-    let tmp = TempDir::new().unwrap();
-    device(
-        tmp.path(),
-        "hwmon0",
-        &[("name", "nvme"), ("temp1_input", "")],
-    );
+    let machine = Drives::new();
+    machine.drive("hwmon0", "nvme", "nvme0n1", "259:1", "");
+    machine.mount_root_from("259:1");
 
-    assert_eq!(reader(tmp.path()).read().nvme_c, None);
+    assert_eq!(machine.reader().read().system_drive_c, None);
 }
 
 #[test]
@@ -339,7 +438,7 @@ fn battery_temperature_comes_from_the_pack_attribute_in_tenths() {
     std::fs::create_dir_all(&battery).unwrap();
     std::fs::write(battery.join("temp"), "305\n").unwrap();
 
-    let mut reader = ThermalReader::new(&battery, tmp.path().join("hwmon"));
+    let mut reader = reader_with_battery(&battery, &tmp.path().join("hwmon"));
 
     assert_eq!(reader.read().battery_c, Some(30.5));
 }
@@ -351,7 +450,7 @@ fn battery_temperature_falls_back_to_an_hwmon_device_in_millidegrees() {
     std::fs::create_dir_all(battery.join("hwmon3")).unwrap();
     std::fs::write(battery.join("hwmon3").join("temp1_input"), "31250\n").unwrap();
 
-    let mut reader = ThermalReader::new(&battery, tmp.path().join("hwmon"));
+    let mut reader = reader_with_battery(&battery, &tmp.path().join("hwmon"));
 
     // Deliberately unrounded, unlike every system temperature.
     assert_eq!(reader.read().battery_c, Some(31.25));
@@ -368,7 +467,7 @@ fn an_empty_battery_attribute_falls_through_to_hwmon() {
     std::fs::write(battery.join("temp"), "\n").unwrap();
     std::fs::write(battery.join("hwmon3").join("temp1_input"), "31000\n").unwrap();
 
-    let mut reader = ThermalReader::new(&battery, tmp.path().join("hwmon"));
+    let mut reader = reader_with_battery(&battery, &tmp.path().join("hwmon"));
 
     assert_eq!(reader.read().battery_c, Some(31.0));
 }
@@ -381,7 +480,7 @@ fn an_implausible_battery_attribute_falls_through_to_hwmon() {
     std::fs::write(battery.join("temp"), "-2731\n").unwrap();
     std::fs::write(battery.join("hwmon3").join("temp1_input"), "29000\n").unwrap();
 
-    let mut reader = ThermalReader::new(&battery, tmp.path().join("hwmon"));
+    let mut reader = reader_with_battery(&battery, &tmp.path().join("hwmon"));
 
     assert_eq!(reader.read().battery_c, Some(29.0));
 }
@@ -397,7 +496,7 @@ fn a_battery_sensor_that_stops_reading_triggers_a_rescan() {
     std::fs::create_dir_all(battery.join("hwmon3")).unwrap();
     std::fs::write(battery.join("hwmon3").join("temp1_input"), "31000\n").unwrap();
 
-    let mut reader = ThermalReader::new(&battery, tmp.path().join("hwmon"));
+    let mut reader = reader_with_battery(&battery, &tmp.path().join("hwmon"));
     assert_eq!(reader.read().battery_c, Some(31.0));
 
     // The driver re-registers its hwmon child at a different index.
@@ -419,7 +518,7 @@ fn a_battery_with_no_sensor_reports_nothing() {
     let battery = tmp.path().join("BAT0");
     std::fs::create_dir_all(&battery).unwrap();
 
-    let mut reader = ThermalReader::new(&battery, tmp.path().join("hwmon"));
+    let mut reader = reader_with_battery(&battery, &tmp.path().join("hwmon"));
 
     assert_eq!(reader.read().battery_c, None);
 }
@@ -483,11 +582,11 @@ fn a_driver_that_loads_after_the_first_scan_is_eventually_found() {
 fn a_complete_sensor_set_is_never_rescanned() {
     // The counterpart: a machine whose sensors were all found must keep
     // paying nothing, however long it runs.
-    let tmp = TempDir::new().unwrap();
-    let battery = tmp.path().join("BAT0");
+    let machine = Drives::new();
+    let battery = machine.root.path().join("BAT0");
     std::fs::create_dir_all(battery.join("hwmon9")).unwrap();
     std::fs::write(battery.join("hwmon9").join("temp1_input"), "30000\n").unwrap();
-    let hwmon = tmp.path().join("hwmon");
+    let hwmon = machine.root.path().join("hwmon");
     device(
         &hwmon,
         "hwmon0",
@@ -502,14 +601,14 @@ fn a_complete_sensor_set_is_never_rescanned() {
             ("power1_input", "9120000"),
         ],
     );
-    device(
-        &hwmon,
-        "hwmon2",
-        &[("name", "nvme"), ("temp1_input", "41000")],
-    );
+    machine.drive("hwmon2", "nvme", "nvme0n1", "259:1", "41000");
+    machine.mount_root_from("259:1");
 
-    let mut reader = ThermalReader::new(&battery, &hwmon);
-    assert_eq!(reader.read().cpu_c, Some(48.0));
+    let at = |name: &str| machine.root.path().join(name);
+    let mut reader = ThermalReader::new(&battery, &hwmon, at("proc"), at("sys"));
+    let first = reader.read();
+    assert_eq!(first.cpu_c, Some(48.0));
+    assert_eq!(first.system_drive_c, Some(41.0), "the set must be complete");
 
     // Renaming every device would defeat any rescan; the cached paths must
     // still be the ones being read.

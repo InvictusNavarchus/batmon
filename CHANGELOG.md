@@ -11,6 +11,32 @@ release notes; v0.3.0 and earlier had none.
 
 ## [Unreleased]
 
+**Upgrading from v0.10.1.** Queries that use `nvme_temp_c` will fail after the
+upgrade. Use `system_drive_temp_c` for new readings. batmon backs up and
+migrates your existing databases automatically.
+
+### Changed
+
+- **Breaking:** the `nvme_temp_c` column is now `nvme_unverified_temp_c`. Its
+  values are kept, but on machines with several NVMe drives they may come from
+  any of them. New rows leave it empty.
+- `batmon-plot` shows the system drive instead of the old NVMe readings, so that
+  line starts when you upgrade.
+
+### Added
+
+- `system_drive_temp_c` records the temperature of the drive holding `/`,
+  including through LUKS and LVM. SATA drives work when the kernel's `drivetemp`
+  module is loaded. It is `NULL` when the drive cannot be determined or `/`
+  spans several drives through LVM or RAID. For a multi-device Btrfs root, it is
+  the one drive Linux lists as the mount source.
+
+### Fixed
+
+- On machines with several NVMe drives, batmon recorded whichever one the kernel
+  listed first. That could be a drive you were not using, and could change
+  between boots.
+
 ## [0.10.1] - 2026-12-22
 
 ### Changed

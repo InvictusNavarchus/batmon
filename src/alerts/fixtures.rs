@@ -31,7 +31,7 @@ pub(crate) fn mock() -> Sample {
         time_to_full_s: None,
         cpu_temp_c: Some(45.0),
         gpu_temp_c: None,
-        nvme_temp_c: None,
+        system_drive_temp_c: None,
         cpu_pct: Some(5.0),
         mem_pct: Some(20.0),
         top_processes: None,
