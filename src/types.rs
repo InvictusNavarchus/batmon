@@ -118,7 +118,8 @@ pub struct Sample {
     pub time_to_full_s: Option<i64>,
     pub cpu_temp_c: Option<f64>,
     pub gpu_temp_c: Option<f64>,
-    pub nvme_temp_c: Option<f64>,
+    /// Temperature of the drive holding `/`, whichever kernel name it has.
+    pub system_drive_temp_c: Option<f64>,
     pub cpu_pct: Option<f64>,
     pub mem_pct: Option<f64>,
     /// Top five process groups by CPU delta, as a JSON array.

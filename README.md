@@ -93,7 +93,8 @@ updates can use the normal installation command without repeating `BIN_DIR`.
 | | `is_charging` | sysfs (battery) | Charge state boolean |
 | **Thermal Environment** | `cpu_temp_c` | sysfs (`hwmon`) | CPU package / core temperature (e.g. AMD Tctl / Intel Package id) (°C) |
 | | `gpu_temp_c` | sysfs (`hwmon`) | GPU temperature (e.g. AMD edge / Intel package) (°C) |
-| | `nvme_temp_c` | sysfs (`hwmon`) | NVMe composite temperature (°C) |
+| | `system_drive_temp_c` | sysfs (`hwmon`, `block`), `/proc/self/mountinfo` | Temperature of the drive holding `/` (°C); `NULL` if that drive cannot be determined or `/` spans several through LVM or RAID. A multi-device Btrfs root uses the one device Linux lists as its source |
+| | `nvme_unverified_temp_c` | Legacy | Readings from before `system_drive_temp_c` (°C). On machines with several NVMe drives they may come from any of them. No longer written |
 | | `battery_temp_c` | sysfs (battery / `hwmon`) | Battery sensor temperature (if present) |
 | **Clock & SoC Power** | `cpu_freq_mhz` | sysfs (`cpufreq`) / `/proc` | Instantaneous CPU clock frequency (MHz) |
 | | `gpu_power_w` | sysfs (`hwmon`) | AMD APU / GPU package power (PPT via amdgpu) (Watts) |
@@ -188,7 +189,7 @@ is unavailable. The first run needs network access; later runs reuse cached
 dependencies. The installer does not install uv, Python, or plotting packages.
 Pinned releases predating this helper install only the daemon.
 
-Each report has temperature (CPU, GPU, NVMe, battery), power (battery, GPU), and
+Each report has temperature (CPU, GPU, system drive, battery), power (battery, GPU), and
 utilization (CPU, GPU, memory) panels. Missing sensors are omitted from the
 legend; panels without readings are labeled. The defaults are `--since 24h`,
 `--source history`, and `--output report.png`. Durations accept positive hours or

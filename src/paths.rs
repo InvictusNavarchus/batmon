@@ -16,6 +16,8 @@ pub const DEFAULT_HWMON_BASE: &str = "/sys/class/hwmon";
 pub const DEFAULT_CPU_BASE: &str = "/sys/devices/system/cpu";
 /// Default DRM class directory, used for GPU utilisation.
 pub const DEFAULT_DRM_BASE: &str = "/sys/class/drm";
+/// Default sysfs mount point, used to trace the root filesystem to its drive.
+pub const DEFAULT_SYSFS_BASE: &str = "/sys";
 /// Default procfs mount point.
 pub const DEFAULT_PROC_BASE: &str = "/proc";
 
@@ -39,6 +41,8 @@ pub struct Paths {
     pub cpu_base: PathBuf,
     /// `/sys/class/drm`.
     pub drm_base: PathBuf,
+    /// `/sys`.
+    pub sysfs_base: PathBuf,
     /// `/proc`.
     pub proc_base: PathBuf,
     /// Directory holding `battery.db` and `debug.db`.
@@ -70,6 +74,7 @@ impl Paths {
             hwmon_base: env_path("BATMON_HWMON_BASE", DEFAULT_HWMON_BASE),
             cpu_base: PathBuf::from(DEFAULT_CPU_BASE),
             drm_base: PathBuf::from(DEFAULT_DRM_BASE),
+            sysfs_base: PathBuf::from(DEFAULT_SYSFS_BASE),
             proc_base: PathBuf::from(DEFAULT_PROC_BASE),
             db_dir: home.join(".local/share/batmon"),
         }

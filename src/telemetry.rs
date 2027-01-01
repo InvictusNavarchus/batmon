@@ -7,6 +7,7 @@
 //! observe.
 
 pub mod battery;
+mod drive;
 pub mod proc;
 pub mod processes;
 pub mod sampler;

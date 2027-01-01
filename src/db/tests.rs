@@ -27,7 +27,7 @@ fn sample(ts: &str, charge_pct: f64) -> Sample {
         time_to_full_s: None,
         cpu_temp_c: Some(55.5),
         gpu_temp_c: Some(48.0),
-        nvme_temp_c: Some(41.0),
+        system_drive_temp_c: Some(41.0),
         cpu_pct: Some(12.5),
         mem_pct: Some(38.2),
         top_processes: Some(r#"[{"name":"firefox","cpu":4.2,"mem":8.1,"count":3}]"#.to_owned()),
@@ -349,8 +349,8 @@ fn the_two_databases_get_their_own_ladders() {
             .unwrap()
     };
 
-    assert_eq!(version(&historical), 12);
-    assert_eq!(version(&debug), 10);
+    assert_eq!(version(&historical), 13);
+    assert_eq!(version(&debug), 11);
 }
 
 #[test]
@@ -457,7 +457,11 @@ fn legacy_missing_cycle_baselines_resume_after_identity_migration() {
     for database in [Database::Historical, Database::Debug] {
         let conn = Connection::open_in_memory().unwrap();
         let ladder = database.migrations();
-        migrate(&conn, &ladder[..ladder.len() - 1]).unwrap();
+        let identity = ladder
+            .iter()
+            .position(|step| step.name == "add_battery_id")
+            .unwrap();
+        migrate(&conn, &ladder[..identity]).unwrap();
         conn.execute_batch(
             "INSERT INTO samples (ts, status, energy_wh, energy_design_wh)
             VALUES ('legacy', 'Discharging', 40.0, 60.0);",

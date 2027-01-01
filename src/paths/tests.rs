@@ -153,6 +153,7 @@ fn database_paths_hang_off_the_database_directory() {
         hwmon_base: PathBuf::from("/hwmon"),
         cpu_base: PathBuf::from("/cpu"),
         drm_base: PathBuf::from("/drm"),
+        sysfs_base: PathBuf::from("/sys"),
         proc_base: PathBuf::from("/proc"),
         db_dir: PathBuf::from("/data/batmon"),
     };
@@ -171,6 +172,7 @@ fn from_env_resolves_the_documented_defaults() {
 
     assert!(paths.db_dir.ends_with(".local/share/batmon"));
     assert_eq!(paths.proc_base, Path::new(DEFAULT_PROC_BASE));
+    assert_eq!(paths.sysfs_base, Path::new(DEFAULT_SYSFS_BASE));
     assert_eq!(paths.cpu_base, Path::new(DEFAULT_CPU_BASE));
     assert_eq!(paths.drm_base, Path::new(DEFAULT_DRM_BASE));
 }

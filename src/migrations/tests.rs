@@ -30,11 +30,11 @@ fn user_version(conn: &Connection) -> u32 {
 }
 
 #[test]
-fn historical_ladder_reaches_version_twelve_with_every_column() {
+fn historical_ladder_reaches_version_thirteen_with_every_column() {
     let conn = memory();
     migrate(&conn, HISTORICAL_MIGRATIONS).unwrap();
 
-    assert_eq!(user_version(&conn), 12);
+    assert_eq!(user_version(&conn), 13);
     assert!(has_table(&conn, "battery_cycles").unwrap());
 
     let cols = columns(&conn, "samples");
@@ -67,6 +67,8 @@ fn historical_ladder_reaches_version_twelve_with_every_column() {
         "ac_online",
         "battery_health",
         "battery_id",
+        "nvme_unverified_temp_c",
+        "system_drive_temp_c",
     ] {
         assert!(cols.iter().any(|c| c == expected), "missing {expected}");
     }
@@ -74,11 +76,11 @@ fn historical_ladder_reaches_version_twelve_with_every_column() {
 }
 
 #[test]
-fn debug_ladder_reaches_version_ten_with_every_column() {
+fn debug_ladder_reaches_version_eleven_with_every_column() {
     let conn = memory();
     migrate(&conn, DEBUG_MIGRATIONS).unwrap();
 
-    assert_eq!(user_version(&conn), 10);
+    assert_eq!(user_version(&conn), 11);
     assert!(has_table(&conn, "battery_cycles").unwrap());
 
     let cols = columns(&conn, "samples");
@@ -101,6 +103,8 @@ fn debug_ladder_reaches_version_ten_with_every_column() {
         "ac_online",
         "battery_health",
         "battery_id",
+        "nvme_unverified_temp_c",
+        "system_drive_temp_c",
     ] {
         assert!(cols.iter().any(|c| c == expected), "missing {expected}");
     }
@@ -119,7 +123,7 @@ fn running_the_ladder_twice_changes_nothing() {
 
     migrate(&conn, HISTORICAL_MIGRATIONS).unwrap();
 
-    assert_eq!(user_version(&conn), 12);
+    assert_eq!(user_version(&conn), 13);
     assert!(has_table(&conn, "battery_cycles").unwrap());
     assert_eq!(columns(&conn, "samples"), after_first);
 }
@@ -135,7 +139,7 @@ fn resumes_from_an_intermediate_version() {
 
     migrate(&conn, HISTORICAL_MIGRATIONS).unwrap();
 
-    assert_eq!(user_version(&conn), 12);
+    assert_eq!(user_version(&conn), 13);
     assert!(has_table(&conn, "battery_cycles").unwrap());
     let cols = columns(&conn, "samples");
     for expected in [
@@ -148,6 +152,8 @@ fn resumes_from_an_intermediate_version() {
         "ac_online",
         "battery_health",
         "battery_id",
+        "nvme_unverified_temp_c",
+        "system_drive_temp_c",
     ] {
         assert!(cols.iter().any(|c| c == expected), "missing {expected}");
     }
@@ -325,7 +331,7 @@ fn a_database_already_at_the_latest_version_is_left_alone() {
         .query_row("SELECT count(*) FROM samples", [], |row| row.get(0))
         .unwrap();
     assert_eq!(count, 1);
-    assert_eq!(user_version(&conn), 12);
+    assert_eq!(user_version(&conn), 13);
     assert!(has_table(&conn, "battery_cycles").unwrap());
 }
 
@@ -333,7 +339,11 @@ fn a_database_already_at_the_latest_version_is_left_alone() {
 fn identity_migration_preserves_existing_observed_totals() {
     for ladder in [HISTORICAL_MIGRATIONS, DEBUG_MIGRATIONS] {
         let conn = memory();
-        migrate(&conn, &ladder[..ladder.len() - 1]).unwrap();
+        let identity = ladder
+            .iter()
+            .position(|step| step.name == "add_battery_id")
+            .unwrap();
+        migrate(&conn, &ladder[..identity]).unwrap();
         conn.execute_batch(
             "INSERT INTO samples (ts, estimated_cycle_count) VALUES ('counted', 7.5);
             INSERT INTO samples (ts) VALUES ('missing');",
@@ -348,6 +358,33 @@ fn identity_migration_preserves_existing_observed_totals() {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(totals, vec![7.5, 0.0]);
+    }
+}
+
+#[test]
+fn old_drive_temperatures_are_kept_but_never_credited_to_the_system_drive() {
+    for ladder in [HISTORICAL_MIGRATIONS, DEBUG_MIGRATIONS] {
+        let conn = memory();
+        let step = ladder
+            .iter()
+            .position(|step| step.name == "separate_system_drive_temperature")
+            .unwrap();
+        migrate(&conn, &ladder[..step]).unwrap();
+        conn.execute_batch("INSERT INTO samples (ts, nvme_temp_c) VALUES ('before', 41.9);")
+            .unwrap();
+
+        migrate(&conn, ladder).unwrap();
+
+        let row: (Option<f64>, Option<f64>) = conn
+            .query_row(
+                "SELECT nvme_unverified_temp_c, system_drive_temp_c FROM samples",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (Some(41.9), None));
+        // A query still using the old name must fail, not return another drive.
+        assert!(!has_column(&conn, "samples", "nvme_temp_c").unwrap());
     }
 }
 
