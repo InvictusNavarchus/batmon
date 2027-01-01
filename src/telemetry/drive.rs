@@ -4,6 +4,8 @@
 //! swap between boots on a machine with two drives, so neither can identify the
 //! system drive. What `/` is mounted from can.
 
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 /// Stacked block devices followed before giving up, e.g. LVM on LUKS on RAID.
@@ -40,7 +42,7 @@ fn root_device(proc_base: &Path, sysfs_base: &Path) -> Option<PathBuf> {
         .or_else(|| {
             // Resolving the source turns `/dev/mapper/name` into `/dev/dm-N`,
             // which is the name sysfs knows.
-            let node = std::fs::canonicalize(source).ok()?;
+            let node = std::fs::canonicalize(unescape(source)).ok()?;
             std::fs::canonicalize(sysfs_base.join("class/block").join(node.file_name()?)).ok()
         })
 }
@@ -56,6 +58,22 @@ fn parse_root_mount(line: &str) -> Option<(&str, &str)> {
     let mount_point = mount.nth(1)?;
     let source = filesystem.split(' ').nth(1)?;
     (mount_point == "/").then_some((device_number, source))
+}
+
+/// Decode the octal escapes the kernel writes for whitespace, `\` and `#`.
+fn unescape(field: &str) -> PathBuf {
+    let mut decoded = Vec::with_capacity(field.len());
+    let mut rest = field.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        let escaped = (byte == b'\\')
+            .then(|| tail.get(..3))
+            .flatten()
+            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .and_then(|digits| u8::from_str_radix(digits, 8).ok());
+        decoded.push(escaped.unwrap_or(byte));
+        rest = if escaped.is_some() { &tail[3..] } else { tail };
+    }
+    PathBuf::from(OsString::from_vec(decoded))
 }
 
 /// Follow a stacked device (LUKS, LVM, RAID) down to what it is built on.

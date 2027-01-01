@@ -109,6 +109,27 @@ fn follows_btrfs_on_lvm_on_luks_to_the_partition() {
 }
 
 #[test]
+fn finds_a_btrfs_root_whose_device_name_is_escaped_in_mountinfo() {
+    // device-mapper tools store a space as `\x20`, whose backslash the kernel
+    // then escapes. A name created without them can hold the space itself.
+    for (name, source) in [
+        (r"root\x20disk", r"root\134x20disk"),
+        ("root disk", r"root\040disk"),
+    ] {
+        let system = System::new();
+        let partition = system.block("nvme0/nvme0n1/nvme0n1p3", "259:8");
+        let luks = system.block("virtual/block/dm-0", "252:0");
+        stack(&luks, &partition);
+        symlink(system.at("dev/dm-0"), system.at("dev/mapper").join(name)).unwrap();
+        system.mountinfo(&format!(
+            "46 1 0:38 / / rw - btrfs DEV/mapper/{source} rw\n"
+        ));
+
+        assert_eq!(system.devices(), [partition], "{name}");
+    }
+}
+
+#[test]
 fn a_root_without_a_block_device_yields_nothing() {
     let system = System::new();
     assert!(system.devices().is_empty(), "missing mountinfo");
