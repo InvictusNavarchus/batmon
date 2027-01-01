@@ -17,9 +17,9 @@ migrates your existing databases automatically.
 
 ### Changed
 
-- **Breaking:** the `nvme_temp_c` column is now `nvme_unverified_temp_c`. Its
-  values are kept, but on machines with several NVMe drives they may come from
-  any of them. New rows leave it empty.
+- **Behaviour change:** the `nvme_temp_c` column is now
+  `nvme_unverified_temp_c`. Its values are kept, but on machines with several
+  NVMe drives they may come from any of them. New rows leave it empty.
 - `batmon-plot` shows the system drive instead of the old NVMe readings, so that
   line starts when you upgrade.
 

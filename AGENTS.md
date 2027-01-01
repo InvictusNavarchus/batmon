@@ -162,7 +162,7 @@ and shutdown behavior in its temporary databases. Do not use broad `pkill` or
 - `BATMON_SYSFS_PATH` overrides the battery directory.
 - `BATMON_POWER_SUPPLY_BASE` overrides battery discovery and external-power reads.
 - `BATMON_HWMON_BASE` overrides the hwmon tree.
-- The executable still reads real `/proc`, CPU, DRM, and block-device sysfs.
+- The executable still reads real `/proc` and CPU, DRM, and block-device sysfs.
   Those roots have no environment overrides. For deterministic tests, construct `Paths` with
   fixture roots in library tests; do not invent unsupported environment options.
 - Database and lock paths resolve under `~/.local/share/batmon`. There is no

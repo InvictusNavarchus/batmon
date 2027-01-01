@@ -157,7 +157,8 @@ fn oneshot_creates_both_databases_and_records_one_sample() {
         query::<i64>(
             &debug,
             "SELECT cpu_temp_c IS NULL AND gpu_temp_c IS NULL AND system_drive_temp_c IS NULL
-             AND gpu_power_w IS NULL AND ac_online IS NULL FROM samples"
+             AND nvme_unverified_temp_c IS NULL AND gpu_power_w IS NULL
+             AND ac_online IS NULL FROM samples"
         ),
         1
     );

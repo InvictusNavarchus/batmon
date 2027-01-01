@@ -93,7 +93,7 @@ updates can use the normal installation command without repeating `BIN_DIR`.
 | | `is_charging` | sysfs (battery) | Charge state boolean |
 | **Thermal Environment** | `cpu_temp_c` | sysfs (`hwmon`) | CPU package / core temperature (e.g. AMD Tctl / Intel Package id) (°C) |
 | | `gpu_temp_c` | sysfs (`hwmon`) | GPU temperature (e.g. AMD edge / Intel package) (°C) |
-| | `system_drive_temp_c` | sysfs (`hwmon`), `/proc/self/mountinfo` | Temperature of the drive holding `/` (°C); `NULL` if that drive cannot be determined or `/` spans several through LVM or RAID. A multi-device Btrfs root uses the one device Linux lists as its source |
+| | `system_drive_temp_c` | sysfs (`hwmon`, `block`), `/proc/self/mountinfo` | Temperature of the drive holding `/` (°C); `NULL` if that drive cannot be determined or `/` spans several through LVM or RAID. A multi-device Btrfs root uses the one device Linux lists as its source |
 | | `nvme_unverified_temp_c` | Legacy | Readings from before `system_drive_temp_c` (°C). On machines with several NVMe drives they may come from any of them. No longer written |
 | | `battery_temp_c` | sysfs (battery / `hwmon`) | Battery sensor temperature (if present) |
 | **Clock & SoC Power** | `cpu_freq_mhz` | sysfs (`cpufreq`) / `/proc` | Instantaneous CPU clock frequency (MHz) |
